@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sky Projector — Overhead Ceiling Display</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body.cursor-hidden {
+      cursor: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      transform-origin: center center;
+      will-change: transform;
+    }
+    #gl-canvas,
+    #calibration-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #calibration-canvas {
+      pointer-events: none;
+    }
+    #labels-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .flight-tag {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform: translate3d(-999px, -999px, 0);
+      margin-left: -50px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(6, 12, 24, 0.42);
+      backdrop-filter: blur(3px);
+      color: rgba(241, 245, 249, 0.90);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.3;
+      white-space: nowrap;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .flight-tag .cs {
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .flight-tag .route {
+      color: #7dd3fc;
+      font-weight: 600;
+    }
+    .flight-tag .meta {
+      color: rgba(203, 213, 225, 0.85);
+      font-size: 11px;
+    }
+    #vignette-mask {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(10, 16, 28, 0.86);
+      color: #e2e8f0;
+      border: 1px solid rgba(79, 216, 235, 0.35);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 20;
+    }
+    #toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    #address-bar {
+      position: fixed;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      width: min(560px, calc(100vw - 32px));
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(9, 14, 26, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 30;
+    }
+    #address-bar.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+    #address-bar form {
+      display: flex;
+      gap: 8px;
+    }
+    #address-bar input {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.9);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    #address-bar button {
+      background: #38bdf8;
+      color: #04131c;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    #address-bar button.secondary {
+      background: rgba(30, 41, 59, 0.9);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+    }
+    #address-bar .hint {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #94a3b8;
+      font-family: ui-monospace, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas"></canvas>
+    <canvas id="calibration-canvas"></canvas>
+    <div id="labels-layer"></div>
+  </div>
+  <div id="vignette-mask"></div>
+  <div id="address-bar">
+    <form id="address-form">
+      <input id="address-input" type="text" placeholder="Type any address, city, or airport (e.g. JFK Airport, London, Tokyo)..." autocomplete="off" />
+      <button type="submit">Go</button>
+      <button type="button" id="address-home-btn" class="secondary">Home</button>
+    </form>
+    <div class="hint">Enter to teleport ceiling sky · Esc to hide</div>
+  </div>
+  <div id="toast"></div>
+
+  <script type="module" src="/static/js/projectorApp.js"></script>
+</body>
+</html>

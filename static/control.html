@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sky Projector — Remote Control & Calibration</title>
+  <style>
+    :root {
+      --bg: #090e18;
+      --card: #111929;
+      --card2: #182338;
+      --border: #25344f;
+      --accent: #38bdf8;
+      --accent2: #2dd4bf;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.45;
+      padding: 16px;
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      font-size: 20px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--accent2);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .card h2 {
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    .seg {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    button, a.btn {
+      background: var(--card2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      min-height: 42px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover, a.btn:hover { background: #21304d; }
+    button.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent);
+      color: #e0f2fe;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #04131c;
+      border-color: var(--accent);
+    }
+    button.primary:hover { background: #7dd3fc; }
+    button.warn.active {
+      background: rgba(248, 113, 113, 0.22);
+      border-color: var(--danger);
+      color: #fecaca;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .field {
+      margin-bottom: 10px;
+    }
+    .field label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .field label span.val {
+      color: var(--text);
+      font-family: ui-monospace, monospace;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 24px;
+    }
+    input[type="text"], input[type="password"], input[type="number"], textarea, select {
+      width: 100%;
+      background: #0a101d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    textarea { min-height: 64px; resize: vertical; font-family: ui-monospace, monospace; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      min-height: 36px;
+    }
+    .check input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .flight-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 320px;
+      overflow-y: auto;
+    }
+    .flight-item {
+      background: var(--card2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+    }
+    .flight-item .cs { font-weight: 700; font-size: 14px; color: #f8fafc; }
+    .flight-item .sub { color: var(--muted); }
+    .flight-item .metrics { text-align: right; color: var(--accent2); }
+    .status-box {
+      margin-top: 8px;
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+      color: var(--accent2);
+      min-height: 18px;
+    }
+    .address-hero {
+      background: linear-gradient(135deg, #111c32 0%, #0f172a 100%);
+      border: 1px solid #2b446d;
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .address-hero h2 {
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .search-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .search-bar input {
+      flex: 1;
+      min-width: 220px;
+    }
+    .geo-results {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .geo-item {
+      width: 100%;
+      text-align: left;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #0a1222;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .geo-item .geo-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 400;
+      display: block;
+      margin-top: 2px;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .presets button {
+      min-height: 36px;
+      padding: 6px 11px;
+      font-size: 12px;
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Sky Projector Remote Control</h1>
+      <div style="margin-top:4px; display:flex; gap:8px; flex-wrap:wrap;">
+        <span id="status-pill" class="pill">CONNECTING...</span>
+        <span id="sky-pill" class="pill">SUN --°</span>
+        <span id="wx-pill" class="pill">CLOUDS --%</span>
+        <span id="count-pill" class="pill">0 OVERHEAD</span>
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button id="btn-cal-flight" class="warn" onclick="toggleCalibrationFlight()">Optics Test Pass (90s)</button>
+      <a class="btn primary" href="/" target="_blank">Open Ceiling Projection</a>
+    </div>
+  </header>
+
+  <!-- Replicate Sky View from Any Address -->
+  <section class="address-hero">
+    <h2>
+      <span>Replicate Sky View from Any Address</span>
+      <span id="viewpoint-pill" class="pill">HOME SKY</span>
+    </h2>
+    <div class="search-bar">
+      <input
+        type="text"
+        id="addr-input"
+        placeholder="Enter any street address, city, landmark, or lat, lon (e.g. Times Square NY, Heathrow Airport, Tokyo)..."
+        onkeydown="if(event.key==='Enter'){searchAddress(true);}"
+      />
+      <button onclick="searchAddress(false)">Search</button>
+      <button class="primary" onclick="searchAddress(true)">View Sky Here</button>
+      <button id="btn-return-home" onclick="returnHome()" style="display:none;">Return to Home Sky</button>
+    </div>
+    <div id="geo-results" class="geo-results"></div>
+    <div class="presets">
+      <button id="preset-home" onclick="returnHome()">Home Feeders</button>
+      <button onclick="setPreset('JFK · New York', 40.6413, -73.7781)">JFK · New York</button>
+      <button onclick="setPreset('ORD · Chicago', 41.9742, -87.9073)">ORD · Chicago</button>
+      <button onclick="setPreset('LAX · Los Angeles', 33.9416, -118.4085)">LAX · Los Angeles</button>
+      <button onclick="setPreset('ATL · Atlanta', 33.6407, -84.4277)">ATL · Atlanta</button>
+      <button onclick="setPreset('DEN · Denver', 39.8561, -104.6737)">DEN · Denver</button>
+      <button onclick="setPreset('LHR · London', 51.4700, -0.4543)">LHR · London</button>
+      <button onclick="setPreset('HND · Tokyo', 35.5494, 139.7798)">HND · Tokyo</button>
+    </div>
+    <div id="addr-status" class="status-box"></div>
+  </section>
+
+  <div class="grid">
+    <!-- Projection Visual Style -->
+    <section class="card">
+      <h2>Ceiling Projection Style</h2>
+      <div class="field">
+        <label>Background Mode</label>
+        <div class="seg">
+          <button id="mode-full_sky" onclick="setProj({sky_mode:'full_sky'})">Full Photorealistic Sky</button>
+          <button id="mode-true_black" onclick="setProj({sky_mode:'true_black'})">True-Black Ceiling</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Overhead Flight Labels</label>
+        <div class="seg">
+          <button id="lbl-off" onclick="setProj({labels:'off'})">Pure Sky (Off)</button>
+          <button id="lbl-subtle" onclick="setProj({labels:'subtle'})">Subtle</button>
+          <button id="lbl-detailed" onclick="setProj({labels:'detailed'})">Detailed</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Time of Day Lighting</label>
+        <div class="seg">
+          <button id="time-live" onclick="setProj({time_override:'live'})">Live Sun</button>
+          <button id="time-day" onclick="setProj({time_override:'day'})">Day</button>
+          <button id="time-sunset" onclick="setProj({time_override:'sunset'})">Sunset</button>
+          <button id="time-twilight" onclick="setProj({time_override:'twilight'})">Twilight</button>
+          <button id="time-night" onclick="setProj({time_override:'night'})">Night</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Cloud Deck</label>
+        <div class="seg">
+          <button id="cld-weather" onclick="setProj({cloud_override:'weather'})">Live Weather</button>
+          <button id="cld-clear" onclick="setProj({cloud_override:'clear'})">Clear</button>
+          <button id="cld-partly" onclick="setProj({cloud_override:'partly'})">Partly</button>
+          <button id="cld-overcast" onclick="setProj({cloud_override:'overcast'})">Overcast</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <label class="check"><input type="checkbox" id="chk-contrails" onchange="setProj({contrails:this.checked})" /> Contrails (&gt;24k ft)</label>
+        <label class="check"><input type="checkbox" id="chk-stars-black" onchange="setProj({show_stars_in_black_mode:this.checked})" /> Stars in Black Mode</label>
+      </div>
+    </section>
+
+    <!-- Ceiling Optics & Alignment -->
+    <section class="card">
+      <h2>Projector Optics & Alignment</h2>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="chk-grid" onchange="setProj({calibration_grid:this.checked})" /> Show N/E/S/W Calibration Grid</label>
+      </div>
+
+      <div class="field">
+        <label>North Alignment Rotation <span class="val" id="val-north">0°</span></label>
+        <input type="range" id="rng-north" min="0" max="359" step="1" oninput="onSlider('north_offset_deg', +this.value, 'val-north', '°')" />
+      </div>
+
+      <div class="field">
+        <label>Projector Throw FOV <span class="val" id="val-fov">96°</span></label>
+        <input type="range" id="rng-fov" min="45" max="140" step="1" oninput="onSlider('fov_deg', +this.value, 'val-fov', '°')" />
+      </div>
+
+      <div class="field">
+        <label>Aircraft Optical Scale Boost <span class="val" id="val-scale">6.5x</span></label>
+        <input type="range" id="rng-scale" min="1" max="16" step="0.5" oninput="onSlider('scale_boost', +this.value, 'val-scale', 'x')" />
+      </div>
+
+      <div class="field">
+        <label>Ceiling Brightness <span class="val" id="val-bright">100%</span></label>
+        <input type="range" id="rng-bright" min="25" max="150" step="5" oninput="onSlider('brightness', +this.value / 100, 'val-bright', '%', +this.value)" />
+      </div>
+
+      <div class="field">
+        <label>Circular Edge Vignette Feather <span class="val" id="val-feather">14%</span></label>
+        <input type="range" id="rng-feather" min="0" max="50" step="1" oninput="onSlider('edge_feather', +this.value / 100, 'val-feather', '%', +this.value)" />
+      </div>
+
+      <div class="two-col">
+        <div class="field">
+          <label>Keystone X <span class="val" id="val-kx">0</span></label>
+          <input type="range" id="rng-kx" min="-25" max="25" step="1" oninput="onSlider('keystone_x', +this.value / 100, 'val-kx', '', +this.value)" />
+        </div>
+        <div class="field">
+          <label>Keystone Y <span class="val" id="val-ky">0</span></label>
+          <input type="range" id="rng-ky" min="-25" max="25" step="1" oninput="onSlider('keystone_y', +this.value / 100, 'val-ky', '', +this.value)" />
+        </div>
+      </div>
+
+      <div class="two-col">
+        <label class="check"><input type="checkbox" id="chk-mx" onchange="setProj({mirror_x:this.checked})" /> Mirror Left/Right</label>
+        <label class="check"><input type="checkbox" id="chk-my" onchange="setProj({mirror_y:this.checked})" /> Mirror Top/Bottom</label>
+      </div>
+    </section>
+
+    <!-- Live Overhead Traffic -->
+    <section class="card">
+      <h2>Currently Overhead</h2>
+      <div id="flight-list" class="flight-list">
+        <div style="color:var(--muted); font-size:13px;">Waiting for overhead flights...</div>
+      </div>
+    </section>
+
+    <!-- Data Sources & Observer -->
+    <section class="card">
+      <h2>Flight Sources & Receiver Location</h2>
+      <div class="field">
+        <label>Source Mode</label>
+        <select id="src-mode">
+          <option value="auto">Auto (Matrix Server + Direct ADS-B Fallback)</option>
+          <option value="matrix">Matrix Server Only (robertegardner/flights)</option>
+          <option value="direct">Direct Local ADS-B Feeders Only</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Matrix Server URL</label>
+        <input type="text" id="src-matrix-url" placeholder="http://192.168.6.62:5000" />
+      </div>
+      <div class="field">
+        <label>Matrix Shared Secret (X-API-Key)</label>
+        <input type="password" id="src-matrix-key" placeholder="api.shared_secret from config.json" />
+      </div>
+      <div class="seg">
+        <button onclick="testMatrix()">Test Matrix</button>
+        <button onclick="syncMatrix()">Sync Home &amp; Feeder</button>
+      </div>
+      <div class="field">
+        <label>Direct HTTP aircraft.json URLs (one per line)</label>
+        <textarea id="src-http-urls" placeholder="http://192.168.6.141:8080/data/aircraft.json"></textarea>
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label>SBS TCP Host (:30003)</label>
+          <input type="text" id="src-sbs-host" placeholder="192.168.6.141" />
+        </div>
+        <div class="field">
+          <label>SBS Port</label>
+          <input type="number" id="src-sbs-port" value="30003" />
+        </div>
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label>MLAT SBS Host (:31003)</label>
+          <input type="text" id="src-mlat-host" placeholder="192.168.6.141" />
+        </div>
+        <div class="field">
+          <label>MLAT Port</label>
+          <input type="number" id="src-mlat-port" value="31003" />
+        </div>
+      </div>
+      <div class="three-col">
+        <div class="field">
+          <label>Observer Lat</label>
+          <input type="number" step="0.0001" id="obs-lat" />
+        </div>
+        <div class="field">
+          <label>Observer Lon</label>
+          <input type="number" step="0.0001" id="obs-lon" />
+        </div>
+        <div class="field">
+          <label>Elev (ft)</label>
+          <input type="number" step="1" id="obs-elev" />
+        </div>
+      </div>
+      <button class="primary" style="width:100%;" onclick="saveSources()">Save Sources &amp; Location</button>
+      <div id="src-status" class="status-box"></div>
+    </section>
+  </div>
+
+  <script>
+    let currentCfg = null;
+    let calActive = false;
+    let sliderTimers = {};
+
+    async function loadConfig() {
+      const res = await fetch('/api/config');
+      currentCfg = await res.json();
+      populateForm(currentCfg);
+    }
+
+    function populateForm(cfg) {
+      const p = cfg.projector;
+      const s = cfg.sources;
+      const o = cfg.observer;
+
+      highlightGroup(['mode-full_sky', 'mode-true_black'], 'mode-' + p.sky_mode);
+      highlightGroup(['lbl-off', 'lbl-subtle', 'lbl-detailed'], 'lbl-' + p.labels);
+      highlightGroup(['time-live', 'time-day', 'time-sunset', 'time-twilight', 'time-night'], 'time-' + p.time_override);
+      highlightGroup(['cld-weather', 'cld-clear', 'cld-partly', 'cld-overcast'], 'cld-' + p.cloud_override);
+
+      document.getElementById('chk-contrails').checked = !!p.contrails;
+      document.getElementById('chk-stars-black').checked = !!p.show_stars_in_black_mode;
+      document.getElementById('chk-grid').checked = !!p.calibration_grid;
+      document.getElementById('chk-mx').checked = !!p.mirror_x;
+      document.getElementById('chk-my').checked = !!p.mirror_y;
+
+      document.getElementById('rng-north').value = Math.round(p.north_offset_deg);
+      document.getElementById('val-north').textContent = Math.round(p.north_offset_deg) + '°';
+      document.getElementById('rng-fov').value = Math.round(p.fov_deg);
+      document.getElementById('val-fov').textContent = Math.round(p.fov_deg) + '°';
+      document.getElementById('rng-scale').value = p.scale_boost;
+      document.getElementById('val-scale').textContent = p.scale_boost + 'x';
+      document.getElementById('rng-bright').value = Math.round(p.brightness * 100);
+      document.getElementById('val-bright').textContent = Math.round(p.brightness * 100) + '%';
+      document.getElementById('rng-feather').value = Math.round(p.edge_feather * 100);
+      document.getElementById('val-feather').textContent = Math.round(p.edge_feather * 100) + '%';
+      document.getElementById('rng-kx').value = Math.round(p.keystone_x * 100);
+      document.getElementById('val-kx').textContent = Math.round(p.keystone_x * 100);
+      document.getElementById('rng-ky').value = Math.round(p.keystone_y * 100);
+      document.getElementById('val-ky').textContent = Math.round(p.keystone_y * 100);
+
+      document.getElementById('src-mode').value = s.mode;
+      document.getElementById('src-matrix-url').value = s.matrix_url || '';
+      document.getElementById('src-matrix-key').value = s.matrix_api_key || '';
+      document.getElementById('src-http-urls').value = (s.direct_http_urls || []).join('\n');
+      document.getElementById('src-sbs-host').value = s.sbs_host || '';
+      document.getElementById('src-sbs-port').value = s.sbs_port || 30003;
+      document.getElementById('src-mlat-host').value = s.mlat_host || '';
+      document.getElementById('src-mlat-port').value = s.mlat_port || 31003;
+
+      document.getElementById('obs-lat').value = o.lat;
+      document.getElementById('obs-lon').value = o.lon;
+      document.getElementById('obs-elev').value = o.elev_ft;
+
+      updateViewpointUi(cfg.viewpoint, o);
+    }
+
+    function updateViewpointUi(vp, obs) {
+      const isAddr = vp && vp.mode === 'address' && vp.lat !== null && vp.lon !== null;
+      const pill = document.getElementById('viewpoint-pill');
+      const homeBtn = document.getElementById('btn-return-home');
+      const presetHome = document.getElementById('preset-home');
+      if (isAddr) {
+        pill.textContent = `REMOTE · ${vp.label || vp.address} (${Number(vp.lat).toFixed(3)}, ${Number(vp.lon).toFixed(3)})`;
+        homeBtn.style.display = 'inline-flex';
+        presetHome.classList.remove('active');
+      } else {
+        pill.textContent = `HOME · ${(obs && obs.name) || 'Local Receiver'}`;
+        homeBtn.style.display = 'none';
+        presetHome.classList.add('active');
+      }
+    }
+
+    async function searchAddress(goImmediately) {
+      const q = document.getElementById('addr-input').value.trim();
+      const statusEl = document.getElementById('addr-status');
+      const resultsEl = document.getElementById('geo-results');
+      if (!q) {
+        statusEl.textContent = 'Enter a street address, city, airport, or lat, lon.';
+        return;
+      }
+      statusEl.textContent = goImmediately ? `Locating "${q}" and loading live sky...` : `Searching "${q}"...`;
+      resultsEl.innerHTML = '';
+
+      if (goImmediately) {
+        const res = await fetch('/api/viewpoint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'address', address: q }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.config) populateForm(data.config);
+          if (data.sky) renderSky(data.sky);
+          const vp = data.config?.viewpoint || {};
+          statusEl.textContent = `Now projecting live sky over ${vp.label || q} (${Number(vp.lat).toFixed(4)}, ${Number(vp.lon).toFixed(4)}).`;
+        } else {
+          statusEl.textContent = data.error || 'Address lookup failed.';
+        }
+        return;
+      }
+
+      const res = await fetch('/api/geocode?q=' + encodeURIComponent(q));
+      const data = await res.json();
+      if (!data.ok || !data.results || !data.results.length) {
+        statusEl.textContent = data.error || `No matches found for "${q}".`;
+        return;
+      }
+      statusEl.textContent = `Found ${data.results.length} location(s) — select one to project its live sky:`;
+      resultsEl.innerHTML = '';
+      for (const item of data.results) {
+        const btn = document.createElement('button');
+        btn.className = 'geo-item';
+        btn.innerHTML = `<div><strong>${escapeHtml(item.label)}</strong><span class="geo-sub">${escapeHtml(item.display_name)}</span></div><span class="pill">${item.lat.toFixed(3)}, ${item.lon.toFixed(3)}</span>`;
+        btn.onclick = () => selectGeoResult(item);
+        resultsEl.appendChild(btn);
+      }
+    }
+
+    async function selectGeoResult(item) {
+      const statusEl = document.getElementById('addr-status');
+      document.getElementById('geo-results').innerHTML = '';
+      document.getElementById('addr-input').value = item.display_name;
+      statusEl.textContent = `Loading live sky over ${item.label}...`;
+      const res = await fetch('/api/viewpoint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'address',
+          address: item.display_name,
+          label: item.label,
+          lat: item.lat,
+          lon: item.lon,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        if (data.config) populateForm(data.config);
+        if (data.sky) renderSky(data.sky);
+        statusEl.textContent = `Now projecting live sky over ${item.label}.`;
+      } else {
+        statusEl.textContent = data.error || 'Failed to switch sky viewpoint.';
+      }
+    }
+
+    async function setPreset(label, lat, lon) {
+      document.getElementById('addr-input').value = label;
+      await selectGeoResult({ label, display_name: label, lat, lon });
+    }
+
+    async function returnHome() {
+      const statusEl = document.getElementById('addr-status');
+      document.getElementById('geo-results').innerHTML = '';
+      statusEl.textContent = 'Returning to home receiver sky...';
+      const res = await fetch('/api/viewpoint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'home' }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        if (data.config) populateForm(data.config);
+        if (data.sky) renderSky(data.sky);
+        statusEl.textContent = 'Back on your local home ADS-B / Matrix Server sky.';
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function highlightGroup(ids, activeId) {
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('active', id === activeId);
+      }
+    }
+
+    async function setProj(patch) {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projector: patch }),
+      });
+      const data = await res.json();
+      if (data.config) populateForm(data.config);
+    }
+
+    function onSlider(key, value, labelId, suffix, displayOverride) {
+      document.getElementById(labelId).textContent = (displayOverride !== undefined ? displayOverride : value) + suffix;
+      clearTimeout(sliderTimers[key]);
+      sliderTimers[key] = setTimeout(() => setProj({ [key]: value }), 80);
+    }
+
+    async function saveSources() {
+      const statusEl = document.getElementById('src-status');
+      statusEl.textContent = 'Saving...';
+      const payload = {
+        sources: {
+          mode: document.getElementById('src-mode').value,
+          matrix_url: document.getElementById('src-matrix-url').value.trim(),
+          matrix_api_key: document.getElementById('src-matrix-key').value.trim(),
+          direct_http_urls: document.getElementById('src-http-urls').value.split('\n').map(s => s.trim()).filter(Boolean),
+          sbs_host: document.getElementById('src-sbs-host').value.trim(),
+          sbs_port: parseInt(document.getElementById('src-sbs-port').value, 10) || 30003,
+          mlat_host: document.getElementById('src-mlat-host').value.trim(),
+          mlat_port: parseInt(document.getElementById('src-mlat-port').value, 10) || 31003,
+        },
+        observer: {
+          lat: parseFloat(document.getElementById('obs-lat').value),
+          lon: parseFloat(document.getElementById('obs-lon').value),
+          elev_ft: parseFloat(document.getElementById('obs-elev').value) || 0,
+        },
+      };
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      statusEl.textContent = data.ok ? 'Saved and synced to ceiling projector.' : 'Save failed.';
+    }
+
+    async function testMatrix() {
+      const statusEl = document.getElementById('src-status');
+      statusEl.textContent = 'Testing Matrix Server...';
+      const res = await fetch('/api/test-matrix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          matrix_url: document.getElementById('src-matrix-url').value.trim(),
+          matrix_api_key: document.getElementById('src-matrix-key').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        const s = data.status || {};
+        statusEl.textContent = `Connected: ${s.home_name || 'Matrix Server'} · Feed: ${s.feed_status || 'OK'} · Uptime ${s.uptime || ''}`;
+      } else {
+        statusEl.textContent = 'Error: ' + (data.error || 'unreachable');
+      }
+    }
+
+    async function syncMatrix() {
+      const statusEl = document.getElementById('src-status');
+      statusEl.textContent = 'Syncing from Matrix Server...';
+      const res = await fetch('/api/sync-matrix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          matrix_url: document.getElementById('src-matrix-url').value.trim(),
+          matrix_api_key: document.getElementById('src-matrix-key').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok && data.config) {
+        populateForm(data.config);
+        statusEl.textContent = 'Synced home coordinates and ADS-B host from Matrix Server.';
+      } else {
+        statusEl.textContent = 'Sync failed: ' + (data.error || 'error');
+      }
+    }
+
+    async function toggleCalibrationFlight() {
+      calActive = !calActive;
+      const res = await fetch('/api/calibration-flight', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: calActive, duration_sec: 90 }),
+      });
+      const data = await res.json();
+      calActive = !!data.calibration_active;
+      document.getElementById('btn-cal-flight').classList.toggle('active', calActive);
+    }
+
+    function renderSky(snap) {
+      calActive = !!snap.calibration_active;
+      document.getElementById('btn-cal-flight').classList.toggle('active', calActive);
+      const srcStr = (snap.sources || []).join(' + ') || snap.status;
+      document.getElementById('status-pill').textContent = `${snap.status} · ${srcStr}`;
+      const a = snap.astronomy || {};
+      const w = snap.weather || {};
+      document.getElementById('sky-pill').textContent = `${(a.sky_phase || 'sky').toUpperCase()} · SUN ${a.sun_elevation_deg ?? '--'}° · MOON ${Math.round((a.moon_illumination ?? 0) * 100)}%`;
+      const tempPart = w.temp_f !== null && w.temp_f !== undefined ? ` · ${Math.round(w.temp_f)}°F` : '';
+      document.getElementById('wx-pill').textContent = `CLOUDS ${Math.round((w.cloud_cover ?? 0) * 100)}%${tempPart}`;
+      document.getElementById('count-pill').textContent = `${snap.count || 0} OVERHEAD`;
+      if (snap.viewpoint) updateViewpointUi(snap.viewpoint, snap.observer);
+
+      const listEl = document.getElementById('flight-list');
+      const planes = snap.aircraft || [];
+      if (!planes.length) {
+        listEl.innerHTML = `<div style="color:var(--muted); font-size:13px;">No aircraft currently overhead.${snap.errors && snap.errors.length ? '<br>' + snap.errors.join(' | ') : ''}</div>`;
+        return;
+      }
+      listEl.innerHTML = planes.map(p => {
+        const route = p.origin_iata && p.dest_iata ? `${p.origin_iata} → ${p.dest_iata}` : (p.airline || p.hex);
+        const alt = p.altitude >= 18000 ? `FL${Math.round(p.altitude / 100)}` : `${p.altitude.toLocaleString()} ft`;
+        return `
+          <div class="flight-item">
+            <div>
+              <div class="cs">${p.callsign} <span class="sub">${p.aircraft_type || ''}</span></div>
+              <div class="sub">${route} · ${p.source.toUpperCase()}</div>
+            </div>
+            <div class="metrics">
+              <div>${alt} · ${Math.round(p.speed)} kt</div>
+              <div class="sub">${p.distance_mi} mi · ${p.elevation_deg}° up</div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    loadConfig();
+    const es = new EventSource('/events');
+    es.addEventListener('sky', ev => {
+      try { renderSky(JSON.parse(ev.data)); } catch {}
+    });
+  </script>
+</body>
+</html>

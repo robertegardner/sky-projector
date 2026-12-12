@@ -1,0 +1,15 @@
+# Never commit live runtime config (contains matrix_api_key)
+config.json
+data/
+.env
+*.tmp
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS / Editor files
+.DS_Store
+.vscode/
+.idea/

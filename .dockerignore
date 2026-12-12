@@ -1,0 +1,13 @@
+.git
+.github
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+config.json
+data/
+tests/
+kiosk.sh
+sky-projector.service
+.env
+.DS_Store

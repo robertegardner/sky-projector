@@ -1,0 +1,26 @@
+services:
+  sky-projector:
+    image: ghcr.io/robertegardner/sky-projector:latest
+    build: .
+    container_name: sky-projector
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: America/Chicago
+      # Optional initial bootstrap values (only used when /data/config.json does not exist yet;
+      # after first boot, edits made in /control are persisted in /data/config.json):
+      SKY_SOURCE_MODE: auto
+      # SKY_MATRIX_URL: http://192.168.6.62:5000
+      # SKY_MATRIX_API_KEY: your-shared-secret
+      # SKY_SBS_HOST: 192.168.6.141
+      # SKY_SBS_PORT: 30003
+      # SKY_MLAT_HOST: 192.168.6.141
+      # SKY_MLAT_PORT: 31003
+      # SKY_OBS_NAME: Home
+      # SKY_OBS_LAT: 37.336
+      # SKY_OBS_LON: -89.5353
+      # SKY_OBS_ELEV_FT: 340
+      # SKY_MODE: full_sky

@@ -1,0 +1,14 @@
+[Unit]
+Description=Sky Projector — Photorealistic Ceiling Air Traffic WebGL Host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sky-projector
+ExecStart=/usr/bin/python3 /opt/sky-projector/server.py --bind 0.0.0.0 --port 8090 --config /opt/sky-projector/config.json
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

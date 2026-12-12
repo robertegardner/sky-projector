@@ -1,0 +1,352 @@
+"""Unit and end-to-end HTTP/SSE integration tests for Sky Projector."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from astronomy import (
+    apply_time_override,
+    bearing_deg,
+    elevation_deg,
+    haversine_miles,
+    latlon_alt_to_enu_meters,
+    solar_position,
+)
+from config_store import MASK, ConfigStore
+from remote_sky import RemoteSkyProvider, parse_readsb_remote, wmo_code_to_condition
+from server import SkyProjectorServer
+from telemetry import (
+    SbsStore,
+    TelemetryEngine,
+    merge_aircraft,
+    parse_dump1090_payload,
+    parse_sbs_line,
+    weather_to_cloud_cover,
+)
+
+
+class _MockMatrixHandler(BaseHTTPRequestHandler):
+    expected_key = "test-secret-xyz"
+
+    def log_message(self, format, *args):  # noqa: A002
+        return
+
+    def do_GET(self):
+        if self.headers.get("X-API-Key") != self.expected_key:
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b'{"error":"unauthorized"}')
+            return
+
+        if self.path.startswith("/api/aircraft"):
+            payload = {
+                "status": "LIVE",
+                "aircraft": [
+                    {
+                        "hex": "A4F102",
+                        "callsign": "DAL412",
+                        "lat": 37.36,
+                        "lon": -89.51,
+                        "altitude": 33000,
+                        "speed": 468.0,
+                        "heading": 45.0,
+                        "vert_rate": 0,
+                        "aircraft_type": "B77W",
+                        "airline": "Delta Air Lines",
+                        "origin_iata": "DFW",
+                        "dest_iata": "DTW",
+                        "mlat": False,
+                    }
+                ],
+            }
+        elif self.path.startswith("/api/weather"):
+            payload = {"configured": True, "weather": {"condition": "partlycloudy", "wind_speed": 14.0, "temp": 68}}
+        elif self.path.startswith("/api/status"):
+            payload = {"feed_status": "LIVE", "home_name": "Cape Girardeau", "uptime": "04:12:00"}
+        elif self.path.startswith("/api/config"):
+            payload = {
+                "home_name": "Cape Girardeau",
+                "home_lat": 37.336,
+                "home_lon": -89.5353,
+                "adsb_host": "192.168.6.141",
+                "adsb_port": 30003,
+            }
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class SkyProjectorTestSuite(unittest.TestCase):
+    def test_astronomy_and_enu_geometry(self):
+        self.assertAlmostEqual(haversine_miles(37.336, -89.5353, 37.336, -89.5353), 0.0, places=3)
+        self.assertAlmostEqual(bearing_deg(37.0, -89.5, 38.0, -89.5), 0.0, delta=0.5)
+        self.assertAlmostEqual(bearing_deg(37.0, -89.5, 37.0, -88.5), 90.0, delta=1.0)
+        self.assertAlmostEqual(elevation_deg(5620, 1.0, 340.0), 45.0, delta=0.2)
+
+        east, up, north = latlon_alt_to_enu_meters(37.336, -89.5353, 340.0, 37.346, -89.5253, 10340.0)
+        self.assertGreater(east, 700.0)
+        self.assertGreater(north, 900.0)
+        self.assertAlmostEqual(up, 3048.0, delta=25.0)
+
+        # Solar noon in central US (~18:00 UTC) should be well above horizon
+        noon = solar_position(37.336, -89.5353, dt.datetime(2026, 6, 21, 18, 0, tzinfo=dt.timezone.utc))
+        self.assertGreater(noon["sun_elevation_deg"], 65.0)
+        self.assertEqual(noon["sky_phase"], "day")
+
+        midnight = solar_position(37.336, -89.5353, dt.datetime(2026, 6, 21, 6, 0, tzinfo=dt.timezone.utc))
+        self.assertLess(midnight["sun_elevation_deg"], -15.0)
+        self.assertEqual(midnight["sky_phase"], "night")
+
+        # Near New Moon on 2026-12-12 06:00 UTC (midnight CST): Moon is near Sun -> below horizon & low illumination
+        new_moon_night = solar_position(37.336, -89.5353, dt.datetime(2026, 12, 12, 6, 0, tzinfo=dt.timezone.utc))
+        self.assertLess(new_moon_night["moon_elevation_deg"], 0.0)
+        self.assertLess(new_moon_night["moon_illumination"], 0.2)
+
+        sunset_ov = apply_time_override(noon, "sunset")
+        self.assertEqual(sunset_ov["sky_phase"], "sunset")
+
+    def test_config_store_masking_and_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            store = ConfigStore(cfg_path)
+            store.update({
+                "sources": {"matrix_url": "http://192.168.6.62:5000", "matrix_api_key": "super-secret"},
+                "projector": {"sky_mode": "true_black", "north_offset_deg": 405.0, "fov_deg": 999},
+            })
+
+            pub = store.get_public()
+            self.assertEqual(pub["sources"]["matrix_api_key"], MASK)
+            self.assertEqual(pub["projector"]["sky_mode"], "true_black")
+            self.assertEqual(pub["projector"]["north_offset_deg"], 45.0)
+            self.assertEqual(pub["projector"]["fov_deg"], 145.0)
+
+            # Echoing "***" back from browser must NOT overwrite stored key
+            store.update({"sources": {"matrix_api_key": MASK}, "projector": {"labels": "subtle"}})
+            self.assertEqual(store.get()["sources"]["matrix_api_key"], "super-secret")
+            self.assertEqual(store.get()["projector"]["labels"], "subtle")
+
+            # Reloading from disk preserves settings
+            reloaded = ConfigStore(cfg_path)
+            self.assertEqual(reloaded.get()["sources"]["matrix_api_key"], "super-secret")
+            self.assertEqual(reloaded.get()["projector"]["labels"], "subtle")
+
+            # Verify SKY_* env bootstrap seeds a brand-new Docker config cleanly
+            env_cfg_path = Path(tmp) / "env_config.json"
+            prev_env = {k: os.environ.get(k) for k in ("SKY_SBS_HOST", "SKY_MODE", "SKY_OBS_NAME")}
+            try:
+                os.environ["SKY_SBS_HOST"] = "10.0.0.50"
+                os.environ["SKY_MODE"] = "true_black"
+                os.environ["SKY_OBS_NAME"] = "DockerHome"
+                env_store = ConfigStore(env_cfg_path)
+                self.assertEqual(env_store.get()["sources"]["sbs_host"], "10.0.0.50")
+                self.assertEqual(env_store.get()["projector"]["sky_mode"], "true_black")
+                self.assertEqual(env_store.get()["observer"]["name"], "DockerHome")
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_sbs_and_dump1090_parsers_and_merge(self):
+        store = SbsStore(max_seen_sec=60.0, max_pos_age_sec=45.0)
+        now = 1000.0
+        for line in (
+            "MSG,1,1,1,A01234,1,2026/12/11,10:00:00,2026/12/11,10:00:00,UAL99,,,,,,,,,,,",
+            "MSG,3,1,1,A01234,1,2026/12/11,10:00:01,2026/12/11,10:00:01,,31000,,,37.35,-89.52,,,,,,",
+            "MSG,4,1,1,A01234,1,2026/12/11,10:00:02,2026/12/11,10:00:02,,,455.0,120.0,,,600,,,,,",
+            "MSG,6,1,1,A01234,1,2026/12/11,10:00:03,2026/12/11,10:00:03,,,,,,,,7700,,,,",
+        ):
+            rec = parse_sbs_line(line)
+            self.assertIsNotNone(rec)
+            store.upsert(rec, now=now)
+
+        snap = store.snapshot(now=now + 1.0)
+        self.assertEqual(len(snap), 1)
+        self.assertEqual(snap[0]["callsign"], "UAL99")
+        self.assertEqual(snap[0]["altitude"], 31000)
+        self.assertEqual(snap[0]["squawk"], "7700")
+        self.assertEqual(len(store.snapshot(now=now + 50.0)), 0)
+
+        http_rows = parse_dump1090_payload({
+            "aircraft": [
+                {"hex": "a01234", "flight": "UAL99 ", "lat": 37.36, "lon": -89.51, "alt_baro": 31200, "gs": 460, "track": 122, "t": "B739", "seen_pos": 0.4},
+                {"hex": "ae0001", "flight": "RCH12", "lat": 37.34, "lon": -89.53, "alt_baro": "ground", "mlat": ["lat"]},
+            ]
+        })
+        self.assertEqual(len(http_rows), 2)
+        self.assertEqual(http_rows[1]["altitude"], 0)
+        self.assertTrue(http_rows[1]["mlat"])
+
+        merged = merge_aircraft(
+            {"hex": "A01234", "airline": "United Airlines", "origin_iata": "ORD", "dest_iata": "IAH", "pos_age": 4.0, "source": "matrix"},
+            http_rows[0],
+        )
+        self.assertEqual(merged["airline"], "United Airlines")
+        self.assertEqual(merged["altitude"], 31200)
+        self.assertEqual(merged["source"], "matrix")
+
+        w = weather_to_cloud_cover({"condition": "overcast", "wind_speed": 18}, "weather")
+        self.assertGreater(w["cloud_cover"], 0.8)
+
+    def test_end_to_end_server_with_mock_matrix_and_sse(self):
+        mock_matrix = HTTPServer(("127.0.0.1", 0), _MockMatrixHandler)
+        mock_port = mock_matrix.server_address[1]
+        mt = threading.Thread(target=mock_matrix.serve_forever, daemon=True)
+        mt.start()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            srv = SkyProjectorServer(("127.0.0.1", 0), config_path=cfg_path, auto_start_poller=False)
+            srv_port = srv.server_address[1]
+            st = threading.Thread(target=srv.serve_forever, daemon=True)
+            st.start()
+
+            try:
+                base = f"http://127.0.0.1:{srv_port}"
+
+                # Health check endpoint for Docker HEALTHCHECK
+                hz = json.loads(urllib.request.urlopen(f"{base}/healthz").read().decode("utf-8"))
+                self.assertTrue(hz["ok"])
+
+                # Static HTML + bundled offline Three.js
+                html = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
+                self.assertIn("gl-canvas", html)
+                ctrl = urllib.request.urlopen(f"{base}/control").read().decode("utf-8")
+                self.assertIn("Sky Projector Remote Control", ctrl)
+                three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()
+                self.assertGreater(len(three_js), 500_000)
+
+                # Configure Matrix Server via POST /api/config
+                req = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=json.dumps({
+                        "sources": {
+                            "mode": "matrix",
+                            "matrix_url": f"http://127.0.0.1:{mock_port}",
+                            "matrix_api_key": "test-secret-xyz",
+                        },
+                        "projector": {"sky_mode": "true_black", "labels": "subtle"},
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["sky"]["status"], "LIVE")
+                self.assertEqual(body["sky"]["count"], 1)
+                self.assertEqual(body["sky"]["aircraft"][0]["callsign"], "DAL412")
+                self.assertGreater(body["sky"]["aircraft"][0]["up_m"], 9000.0)
+                self.assertEqual(body["sky"]["weather"]["condition"], "partlycloudy")
+
+                # Verify SSE /events delivers immediate sky frame
+                with urllib.request.urlopen(f"{base}/events", timeout=3.0) as sse:
+                    ev_line = sse.readline().decode("utf-8").strip()
+                    data_line = sse.readline().decode("utf-8").strip()
+                self.assertEqual(ev_line, "event: sky")
+                self.assertTrue(data_line.startswith("data: "))
+                sse_snap = json.loads(data_line[6:])
+                self.assertEqual(sse_snap["aircraft"][0]["callsign"], "DAL412")
+
+                # Verify calibration flight toggle
+                cal_req = urllib.request.Request(
+                    f"{base}/api/calibration-flight",
+                    data=b'{"enabled": true, "duration_sec": 30}',
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(cal_req) as resp:
+                    cal_body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(cal_body["calibration_active"])
+                sky_cal = json.loads(urllib.request.urlopen(f"{base}/api/sky").read().decode("utf-8"))
+                self.assertGreaterEqual(sky_cal["count"], 3)
+
+                # Verify remote address viewpoint switching with stubbed RemoteSkyProvider
+                def fake_http(url, timeout=5.0):
+                    if "nominatim" in url:
+                        return [{
+                            "lat": "51.4700",
+                            "lon": "-0.4543",
+                            "name": "Heathrow Airport",
+                            "display_name": "Heathrow Airport, London, UK",
+                            "address": {"city": "London", "country": "United Kingdom"},
+                        }]
+                    if "adsb.lol" in url:
+                        return {
+                            "ac": [{
+                                "hex": "40093b",
+                                "flight": "BAW117 ",
+                                "lat": 51.48,
+                                "lon": -0.44,
+                                "alt_baro": 14500,
+                                "gs": 340.0,
+                                "track": 270.0,
+                                "t": "B77W",
+                                "seen_pos": 0.5,
+                            }]
+                        }
+                    if "open-meteo" in url:
+                        return {
+                            "elevation": 25.0,
+                            "current": {"cloud_cover": 64, "wind_speed_10m": 15.0, "weather_code": 2, "temperature_2m": 49.0},
+                        }
+                    raise RuntimeError(f"Unexpected URL {url}")
+
+                srv.telemetry.remote_sky = RemoteSkyProvider(http_get=fake_http)
+
+                geo_resp = json.loads(urllib.request.urlopen(f"{base}/api/geocode?q=Heathrow").read().decode("utf-8"))
+                self.assertTrue(geo_resp["ok"])
+                self.assertEqual(geo_resp["results"][0]["label"], "Heathrow Airport, London")
+
+                vp_req = urllib.request.Request(
+                    f"{base}/api/viewpoint",
+                    data=json.dumps({"mode": "address", "address": "Heathrow"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(vp_req) as resp:
+                    vp_body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(vp_body["ok"])
+                self.assertEqual(vp_body["sky"]["viewpoint"]["mode"], "address")
+                self.assertEqual(vp_body["sky"]["weather"]["cloud_cover"], 0.64)
+                self.assertTrue(any(a["callsign"] == "BAW117" for a in vp_body["sky"]["aircraft"]))
+
+                # Return to home sky cleanly
+                home_req = urllib.request.Request(
+                    f"{base}/api/viewpoint",
+                    data=b'{"mode": "home"}',
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(home_req) as resp:
+                    home_body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(home_body["sky"]["viewpoint"]["mode"], "home")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                mock_matrix.shutdown()
+                mock_matrix.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
