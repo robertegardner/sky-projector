@@ -38,18 +38,24 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "elev_ft": 0.0,
     },
     "projector": {
-        "sky_mode": "full_sky",  # full_sky | true_black
-        "labels": "off",  # off | subtle | detailed
+        "visual_style": "skylight",  # skylight | photoreal
+        "projection_mode": "sky",  # sky (look-up dome) | map (top-down radar)
+        "sky_mode": "true_black",  # full_sky | true_black
+        "labels": "detailed",  # off | subtle | detailed
         "north_offset_deg": 0.0,
         "fov_deg": 96.0,
         "min_elevation_deg": 8.0,
-        "max_range_miles": 30.0,
-        "scale_boost": 6.5,
+        "max_range_miles": 25.0,
+        "scale_boost": 1.0,
+        "trail_seconds": 45,
+        "show_constellations": True,
+        "show_dest_arc": True,
+        "show_spotlight": True,
         "mirror_x": False,
         "mirror_y": False,
         "keystone_x": 0.0,
         "keystone_y": 0.0,
-        "edge_feather": 0.14,
+        "edge_feather": 0.12,
         "contrails": True,
         "contrail_min_alt_ft": 24000,
         "time_override": "live",  # live | day | sunset | twilight | night
@@ -124,10 +130,14 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     vp["elev_ft"] = _clamp(vp.get("elev_ft"), -1000.0, 20000.0, 0.0)
 
     proj = merged["projector"]
+    if proj.get("visual_style") not in ("skylight", "photoreal"):
+        proj["visual_style"] = "skylight"
+    if proj.get("projection_mode") not in ("sky", "map"):
+        proj["projection_mode"] = "sky"
     if proj.get("sky_mode") not in ("full_sky", "true_black"):
-        proj["sky_mode"] = "full_sky"
+        proj["sky_mode"] = "true_black"
     if proj.get("labels") not in ("off", "subtle", "detailed"):
-        proj["labels"] = "off"
+        proj["labels"] = "detailed"
     if proj.get("time_override") not in ("live", "day", "sunset", "twilight", "night"):
         proj["time_override"] = "live"
     if proj.get("cloud_override") not in ("weather", "clear", "partly", "overcast"):
@@ -139,8 +149,12 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
         proj["north_offset_deg"] = 0.0
     proj["fov_deg"] = _clamp(proj.get("fov_deg"), 40.0, 145.0, 96.0)
     proj["min_elevation_deg"] = _clamp(proj.get("min_elevation_deg"), 0.0, 80.0, 8.0)
-    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 5.0, 150.0, 30.0)
-    proj["scale_boost"] = _clamp(proj.get("scale_boost"), 1.0, 16.0, 6.5)
+    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 3.0, 150.0, 25.0)
+    proj["scale_boost"] = _clamp(proj.get("scale_boost"), 0.4, 16.0, 1.0)
+    proj["trail_seconds"] = int(_clamp(proj.get("trail_seconds"), 0, 180, 45))
+    proj["show_constellations"] = bool(proj.get("show_constellations", True))
+    proj["show_dest_arc"] = bool(proj.get("show_dest_arc", True))
+    proj["show_spotlight"] = bool(proj.get("show_spotlight", True))
     proj["mirror_x"] = bool(proj.get("mirror_x", False))
     proj["mirror_y"] = bool(proj.get("mirror_y", False))
     proj["keystone_x"] = _clamp(proj.get("keystone_x"), -0.3, 0.3, 0.0)

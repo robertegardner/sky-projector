@@ -24,11 +24,13 @@ jobs:
           node-version: "20"
       - name: Run Python unit & HTTP/SSE integration tests
         run: python3 -B -m unittest discover -s tests -v
-      - name: Syntax-check WebGL ES modules
+      - name: Syntax-check WebGL & 2D Sky ES modules
         run: |
           node --check static/js/skyDome.js
+          node --check static/js/skyCatalog.js
           node --check static/js/liveries.js
           node --check static/js/aircraftFactory.js
+          node --check static/js/planformCraft.js
           node --check static/js/contrails.js
           node --check static/js/projectorApp.js
 

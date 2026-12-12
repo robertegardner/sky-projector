@@ -662,6 +662,8 @@ class TelemetryEngine:
                 "origin_name": ac.get("origin_name") or "",
                 "dest_iata": ac.get("dest_iata") or "",
                 "dest_name": ac.get("dest_name") or "",
+                "dest_lat": ac.get("dest_lat"),
+                "dest_lon": ac.get("dest_lon"),
                 "squawk": ac.get("squawk") or "",
                 "seen": round(float(ac.get("seen") or 0.0), 1),
                 "pos_age": round(float(ac.get("pos_age") or 0.0), 1),
@@ -671,6 +673,12 @@ class TelemetryEngine:
 
         # Enrich overhead aircraft with cached flight routes (and resolve missing ones asynchronously)
         self.route_resolver.enrich_sync_and_queue(sky_planes)
+        for p in sky_planes:
+            dlat = p.get("dest_lat")
+            dlon = p.get("dest_lon")
+            if isinstance(dlat, (int, float)) and isinstance(dlon, (int, float)):
+                p["dest_bearing"] = round(bearing_deg(p["lat"], p["lon"], float(dlat), float(dlon)), 1)
+                p["miles_to_go"] = int(round(haversine_miles(p["lat"], p["lon"], float(dlat), float(dlon))))
 
         # Optional user-triggered optics calibration pass (ONLY when explicitly toggled on /control)
         cal_active = False
@@ -759,6 +767,8 @@ class TelemetryEngine:
                 "origin_name": "Dallas/Fort Worth",
                 "dest_iata": "DTW",
                 "dest_name": "Detroit",
+                "dest_bearing": 48.0,
+                "miles_to_go": 542,
                 "squawk": "1200",
                 "mlat": False,
                 "source": "calibration",

@@ -120,6 +120,13 @@ class SkyProjectorTestSuite(unittest.TestCase):
         new_moon_night = solar_position(37.336, -89.5353, dt.datetime(2026, 12, 12, 6, 0, tzinfo=dt.timezone.utc))
         self.assertLess(new_moon_night["moon_elevation_deg"], 0.0)
         self.assertLess(new_moon_night["moon_illumination"], 0.2)
+        self.assertIn("lst_deg", new_moon_night)
+        self.assertGreaterEqual(new_moon_night["lst_deg"], 0.0)
+        self.assertLess(new_moon_night["lst_deg"], 360.0)
+        self.assertIsInstance(new_moon_night["planets"], list)
+        for pl in new_moon_night["planets"]:
+            self.assertIn(pl["name"], ("Mercury", "Venus", "Mars", "Jupiter", "Saturn"))
+            self.assertGreater(pl["elev"], 0.0)
 
         sunset_ov = apply_time_override(noon, "sunset")
         self.assertEqual(sunset_ov["sky_phase"], "sunset")
@@ -130,14 +137,29 @@ class SkyProjectorTestSuite(unittest.TestCase):
             store = ConfigStore(cfg_path)
             store.update({
                 "sources": {"matrix_url": "http://192.168.6.62:5000", "matrix_api_key": "super-secret"},
-                "projector": {"sky_mode": "true_black", "north_offset_deg": 405.0, "fov_deg": 999},
+                "projector": {
+                    "visual_style": "photoreal",
+                    "projection_mode": "map",
+                    "sky_mode": "true_black",
+                    "north_offset_deg": 405.0,
+                    "fov_deg": 999,
+                    "trail_seconds": 90,
+                },
             })
 
             pub = store.get_public()
             self.assertEqual(pub["sources"]["matrix_api_key"], MASK)
+            self.assertEqual(pub["projector"]["visual_style"], "photoreal")
+            self.assertEqual(pub["projector"]["projection_mode"], "map")
+            self.assertEqual(pub["projector"]["trail_seconds"], 90)
             self.assertEqual(pub["projector"]["sky_mode"], "true_black")
             self.assertEqual(pub["projector"]["north_offset_deg"], 45.0)
             self.assertEqual(pub["projector"]["fov_deg"], 145.0)
+
+            # Invalid enum values sanitize back to Skylight Look-Up Sky Dome defaults
+            store.update({"projector": {"visual_style": "bogus", "projection_mode": "bogus"}})
+            self.assertEqual(store.get()["projector"]["visual_style"], "skylight")
+            self.assertEqual(store.get()["projector"]["projection_mode"], "sky")
 
             # Echoing "***" back from browser must NOT overwrite stored key
             store.update({"sources": {"matrix_api_key": MASK}, "projector": {"labels": "subtle"}})
@@ -232,6 +254,8 @@ class SkyProjectorTestSuite(unittest.TestCase):
         self.assertEqual(planes[0]["origin_iata"], "LHR")
         self.assertEqual(planes[0]["dest_iata"], "JFK")
         self.assertEqual(planes[0]["dest_name"], "New York")
+        self.assertAlmostEqual(planes[0]["dest_lat"], 40.64, places=2)
+        self.assertAlmostEqual(planes[0]["dest_lon"], -73.78, places=2)
 
     def test_end_to_end_server_with_mock_matrix_and_sse(self):
         mock_matrix = HTTPServer(("127.0.0.1", 0), _MockMatrixHandler)
@@ -242,6 +266,30 @@ class SkyProjectorTestSuite(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"
             srv = SkyProjectorServer(("127.0.0.1", 0), config_path=cfg_path, auto_start_poller=False)
+
+            def fake_routeset(url, body, timeout=6.0):
+                return [
+                    {
+                        "callsign": "DAL412",
+                        "_airports": [
+                            {"iata": "DFW", "location": "Dallas/Fort Worth", "lat": 32.8998, "lon": -97.0403},
+                            {"iata": "DTW", "location": "Detroit", "lat": 42.2124, "lon": -83.3534},
+                        ],
+                    },
+                    {
+                        "callsign": "BAW117",
+                        "_airports": [
+                            {"iata": "LHR", "location": "London", "lat": 51.47, "lon": -0.45},
+                            {"iata": "JFK", "location": "New York", "lat": 40.64, "lon": -73.78},
+                        ],
+                    },
+                ]
+
+            srv.telemetry.route_resolver = RouteResolver(http_post=fake_routeset)
+            srv.telemetry.route_resolver.resolve_batch_now([
+                ("DAL412", 37.36, -89.51, 45.0),
+                ("BAW117", 51.48, -0.44, 270.0),
+            ])
             srv_port = srv.server_address[1]
             st = threading.Thread(target=srv.serve_forever, daemon=True)
             st.start()
@@ -256,6 +304,7 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 # Static HTML + bundled offline Three.js
                 html = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
                 self.assertIn("gl-canvas", html)
+                self.assertIn("sky-canvas", html)
                 ctrl = urllib.request.urlopen(f"{base}/control").read().decode("utf-8")
                 self.assertIn("Sky Projector Remote Control", ctrl)
                 three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()
@@ -282,6 +331,8 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 self.assertEqual(body["sky"]["count"], 1)
                 self.assertEqual(body["sky"]["aircraft"][0]["callsign"], "DAL412")
                 self.assertGreater(body["sky"]["aircraft"][0]["up_m"], 9000.0)
+                self.assertGreater(body["sky"]["aircraft"][0]["miles_to_go"], 400)
+                self.assertIn("dest_bearing", body["sky"]["aircraft"][0])
                 self.assertEqual(body["sky"]["weather"]["condition"], "partlycloudy")
 
                 # Verify SSE /events delivers immediate sky frame

@@ -120,7 +120,12 @@ class RouteResolver:
         newly_queued = False
         with self._lock:
             for ac in aircraft:
-                if ac.get("origin_iata") and ac.get("dest_iata"):
+                if (
+                    ac.get("origin_iata")
+                    and ac.get("dest_iata")
+                    and ac.get("dest_lat") is not None
+                    and ac.get("dest_lon") is not None
+                ):
                     continue
                 cs = str(ac.get("callsign") or "").strip().upper()
                 if not _AIRLINE_CS_RE.match(cs):
@@ -128,10 +133,12 @@ class RouteResolver:
                 cached = self._cache.get(cs)
                 if cached and now < cached[0]:
                     if cached[1]:
-                        ac["origin_iata"] = cached[1]["origin_iata"]
-                        ac["origin_name"] = cached[1]["origin_name"]
-                        ac["dest_iata"] = cached[1]["dest_iata"]
-                        ac["dest_name"] = cached[1]["dest_name"]
+                        ac["origin_iata"] = ac.get("origin_iata") or cached[1]["origin_iata"]
+                        ac["origin_name"] = ac.get("origin_name") or cached[1]["origin_name"]
+                        ac["dest_iata"] = ac.get("dest_iata") or cached[1]["dest_iata"]
+                        ac["dest_name"] = ac.get("dest_name") or cached[1]["dest_name"]
+                        ac["dest_lat"] = cached[1].get("dest_lat")
+                        ac["dest_lon"] = cached[1].get("dest_lon")
                     continue
                 lat = _num(ac.get("lat"))
                 lon = _num(ac.get("lon"))
@@ -172,6 +179,8 @@ class RouteResolver:
                         "origin_name": orig["name"],
                         "dest_iata": dest["iata"],
                         "dest_name": dest["name"],
+                        "dest_lat": dest["lat"],
+                        "dest_lon": dest["lon"],
                     }
             with self._lock:
                 for cs, _, _, _ in planes[:50]:

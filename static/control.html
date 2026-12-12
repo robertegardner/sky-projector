@@ -305,10 +305,26 @@
     <section class="card">
       <h2>Ceiling Projection Style</h2>
       <div class="field">
+        <label>Aircraft &amp; Sky Imagery Style</label>
+        <div class="seg">
+          <button id="style-skylight" onclick="setProj({visual_style:'skylight'})">Skylight Luminous</button>
+          <button id="style-photoreal" onclick="setProj({visual_style:'photoreal'})">Photorealistic Airframe</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Projection Geometry</label>
+        <div class="seg">
+          <button id="proj-sky" onclick="setProj({projection_mode:'sky'})">Look-Up Sky Dome</button>
+          <button id="proj-map" onclick="setProj({projection_mode:'map'})">Top-Down Radar Map</button>
+        </div>
+      </div>
+
+      <div class="field">
         <label>Background Mode</label>
         <div class="seg">
-          <button id="mode-full_sky" onclick="setProj({sky_mode:'full_sky'})">Full Photorealistic Sky</button>
           <button id="mode-true_black" onclick="setProj({sky_mode:'true_black'})">True-Black Ceiling</button>
+          <button id="mode-full_sky" onclick="setProj({sky_mode:'full_sky'})">Atmospheric Sky &amp; Clouds</button>
         </div>
       </div>
 
@@ -317,8 +333,13 @@
         <div class="seg">
           <button id="lbl-off" onclick="setProj({labels:'off'})">Pure Sky (Off)</button>
           <button id="lbl-subtle" onclick="setProj({labels:'subtle'})">Subtle</button>
-          <button id="lbl-detailed" onclick="setProj({labels:'detailed'})">Detailed</button>
+          <button id="lbl-detailed" onclick="setProj({labels:'detailed'})">Detailed + Routes</button>
         </div>
+      </div>
+
+      <div class="field">
+        <label>Comet / Contrail Length <span class="val" id="val-trail">45s</span></label>
+        <input type="range" id="rng-trail" min="0" max="150" step="5" oninput="onSlider('trail_seconds', +this.value, 'val-trail', 's')" />
       </div>
 
       <div class="field">
@@ -333,7 +354,7 @@
       </div>
 
       <div class="field">
-        <label>Cloud Deck</label>
+        <label>Cloud Deck (Atmospheric Sky Mode)</label>
         <div class="seg">
           <button id="cld-weather" onclick="setProj({cloud_override:'weather'})">Live Weather</button>
           <button id="cld-clear" onclick="setProj({cloud_override:'clear'})">Clear</button>
@@ -343,8 +364,10 @@
       </div>
 
       <div class="two-col">
-        <label class="check"><input type="checkbox" id="chk-contrails" onchange="setProj({contrails:this.checked})" /> Contrails (&gt;24k ft)</label>
-        <label class="check"><input type="checkbox" id="chk-stars-black" onchange="setProj({show_stars_in_black_mode:this.checked})" /> Stars in Black Mode</label>
+        <label class="check"><input type="checkbox" id="chk-constellations" onchange="setProj({show_constellations:this.checked})" /> Constellations &amp; Planets</label>
+        <label class="check"><input type="checkbox" id="chk-dest-arc" onchange="setProj({show_dest_arc:this.checked})" /> Destination Arcs</label>
+        <label class="check"><input type="checkbox" id="chk-spotlight" onchange="setProj({show_spotlight:this.checked})" /> Spotlight Banner</label>
+        <label class="check"><input type="checkbox" id="chk-contrails" onchange="setProj({contrails:this.checked})" /> Photoreal Contrails</label>
       </div>
     </section>
 
@@ -366,8 +389,8 @@
       </div>
 
       <div class="field">
-        <label>Aircraft Optical Scale Boost <span class="val" id="val-scale">6.5x</span></label>
-        <input type="range" id="rng-scale" min="1" max="16" step="0.5" oninput="onSlider('scale_boost', +this.value, 'val-scale', 'x')" />
+        <label>Aircraft Glyph Scale <span class="val" id="val-scale">1.0x</span></label>
+        <input type="range" id="rng-scale" min="0.5" max="3.0" step="0.1" oninput="onSlider('scale_boost', +this.value, 'val-scale', 'x')" />
       </div>
 
       <div class="field">
@@ -487,23 +510,32 @@
       const s = cfg.sources;
       const o = cfg.observer;
 
+      highlightGroup(['style-skylight', 'style-photoreal'], 'style-' + (p.visual_style || 'skylight'));
+      highlightGroup(['proj-sky', 'proj-map'], 'proj-' + (p.projection_mode || 'sky'));
       highlightGroup(['mode-full_sky', 'mode-true_black'], 'mode-' + p.sky_mode);
       highlightGroup(['lbl-off', 'lbl-subtle', 'lbl-detailed'], 'lbl-' + p.labels);
       highlightGroup(['time-live', 'time-day', 'time-sunset', 'time-twilight', 'time-night'], 'time-' + p.time_override);
       highlightGroup(['cld-weather', 'cld-clear', 'cld-partly', 'cld-overcast'], 'cld-' + p.cloud_override);
 
+      document.getElementById('chk-constellations').checked = p.show_constellations !== false;
+      document.getElementById('chk-dest-arc').checked = p.show_dest_arc !== false;
+      document.getElementById('chk-spotlight').checked = p.show_spotlight !== false;
       document.getElementById('chk-contrails').checked = !!p.contrails;
-      document.getElementById('chk-stars-black').checked = !!p.show_stars_in_black_mode;
       document.getElementById('chk-grid').checked = !!p.calibration_grid;
       document.getElementById('chk-mx').checked = !!p.mirror_x;
       document.getElementById('chk-my').checked = !!p.mirror_y;
+
+      const trailSec = p.trail_seconds !== undefined ? p.trail_seconds : 45;
+      document.getElementById('rng-trail').value = trailSec;
+      document.getElementById('val-trail').textContent = trailSec + 's';
 
       document.getElementById('rng-north').value = Math.round(p.north_offset_deg);
       document.getElementById('val-north').textContent = Math.round(p.north_offset_deg) + '°';
       document.getElementById('rng-fov').value = Math.round(p.fov_deg);
       document.getElementById('val-fov').textContent = Math.round(p.fov_deg) + '°';
-      document.getElementById('rng-scale').value = p.scale_boost;
-      document.getElementById('val-scale').textContent = p.scale_boost + 'x';
+      const normScale = p.scale_boost > 3.2 ? +(p.scale_boost / 6.0).toFixed(1) : p.scale_boost;
+      document.getElementById('rng-scale').value = normScale;
+      document.getElementById('val-scale').textContent = normScale + 'x';
       document.getElementById('rng-bright').value = Math.round(p.brightness * 100);
       document.getElementById('val-bright').textContent = Math.round(p.brightness * 100) + '%';
       document.getElementById('rng-feather').value = Math.round(p.edge_feather * 100);

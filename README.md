@@ -8,12 +8,13 @@ Zero external Python dependencies and locally bundled Three.js (`static/vendor/t
 
 ## Features
 
-- **Full Photorealistic Sky Mode**: Custom GLSL Rayleigh/Mie atmospheric scattering, real NOAA solar + lunar ephemeris (accurate 3D phase-shaded crescents/quarters/full moon + hiding when below horizon), live weather-driven animated volumetric clouds, and 2,200 twinkling stars at night.
-- **True-Black Ceiling Mode**: Pure `#000000` background with adjustable radial edge-vignette feathering so mini-projectors cast zero gray rectangle glare on a painted ceiling — only rim-lit aircraft, contrails, and blinking lights float overhead.
-- **7 Detailed 3D Airframe Classes & Airline Liveries**: Sculpted 3D models for narrowbody twins, widebody twins, 4-engine heavies, rear-engine bizjets, twin turboprops, single-engine GA props (spinning prop discs), and helicopters, painted with belly liveries and cabin windows.
-- **Authentic Aviation Lighting & Contrails**: Port red / starboard green / aft white nav lights, 1.05 Hz belly anti-collision red beacon, twin-burst xenon wingtip strobes, automatic landing lights below 10,500 ft, and GLSL billowing engine contrails above 24,000 ft.
-- **Replicate Sky from Any Address**: Search any street address, city, landmark, or airport on `/control` (or press `A` on `/`) to teleport your ceiling to that location's real-time Sun/Moon position, live Open-Meteo cloud deck, and live overhead air traffic.
-- **Separate Remote Control (`/control`)**: Calibrate North rotation (`0–360°`), projector throw FOV, mirror X/Y, keystone X/Y, optical scale boost, labels, and sources from your phone without ever displaying menus on your ceiling.
+- **Distortion-Free Azimuthal Sky-Dome & Top-Down Radar Map**: Projects overhead traffic in an Azimuthal Equidistant Look-Up Sky Dome (`zenith = center`, `horizon = outer ring`, zero wide-angle corner stretch at low elevations) or a linear Top-Down Radar Map (`P` key), with slant-range scaling and buffered past-time trajectory interpolation.
+- **Dual Aircraft Imagery Styles (`V` key)**:
+  - **Skylight Luminous** (inspired by [`cpaczek/skylight`](https://github.com/cpaczek/skylight)): Altitude-graded glowing swept-wing glyphs (7 airframe classes + spinning props/rotors), tapering comet trails, curved great-circle destination arcs with miles-to-go, J2000 bright stars + constellations + naked-eye planets, collision-free hairline-leader labels, and a corner overhead spotlight banner.
+  - **Photorealistic Airframe**: Shaded airline belly liveries, winglets, turbofans, blinking port/starboard/tail nav lights, 1.05 Hz anti-collision red beacon, twin-burst xenon strobes, automatic landing-light beams below 10,500 ft, and twin billowing contrails.
+- **True-Black Ceiling & Full Photorealistic Sky Modes (`B` key)**: Pure `#000000` ceiling background with radial edge-vignette feathering so mini-projectors cast zero gray rectangle glare, or custom GLSL Rayleigh/Mie atmospheric scattering with NOAA solar/lunar ephemeris and live weather-driven volumetric clouds.
+- **Replicate Sky from Any Address**: Search any street address, city, landmark, or airport on `/control` (or press `A` on `/`) to teleport your ceiling to that location's real-time Sun/Moon/planets, live Open-Meteo cloud deck, automatic `adsb.im` flight routes, and live overhead air traffic.
+- **Separate Remote Control (`/control`)**: Calibrate imagery style, dome vs. map geometry, North rotation (`0–360°`), mirror X/Y (preserving upright readable text), keystone X/Y, glyph scale, comet trails, labels, and sources from your phone without ever displaying menus on your ceiling.
 
 ---
 
@@ -95,7 +96,9 @@ chmod +x kiosk.sh
 |---|---|
 | `F` or double-click | Toggle Fullscreen |
 | `A` | Open / close quick Address Sky Teleport bar |
-| `B` | Toggle Full Photorealistic Sky vs. True-Black Ceiling Mode |
+| `V` | Toggle Imagery Style (`Skylight Luminous` ↔ `Photorealistic Airframe`) |
+| `P` | Toggle Projection Geometry (`Look-Up Sky Dome` ↔ `Top-Down Radar Map`) |
+| `B` | Toggle True-Black Ceiling vs. Full Photorealistic Sky Backdrop |
 | `L` | Cycle Flight Labels (`Off` → `Subtle` → `Detailed`) |
 | `C` | Toggle N/E/S/W Compass Calibration Grid |
 | `T` | Cycle Sky Time (`Live Sun` → `Day` → `Sunset` → `Twilight` → `Night`) |
