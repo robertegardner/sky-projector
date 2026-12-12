@@ -654,6 +654,8 @@ class TelemetryEngine:
                 "origin_iata": ac.get("origin_iata") or "",
                 "dest_iata": ac.get("dest_iata") or "",
                 "squawk": ac.get("squawk") or "",
+                "seen": round(float(ac.get("seen") or 0.0), 1),
+                "pos_age": round(float(ac.get("pos_age") or 0.0), 1),
                 "mlat": bool(ac.get("mlat", False)),
                 "source": ac.get("source") or "direct",
             })

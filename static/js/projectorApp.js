@@ -285,8 +285,6 @@ class CeilingProjectorApp {
             const hex = ac.hex;
             seenHex.add(hex);
 
-            // Scene coordinates: +X = East, +Y = Up, -Z = North
-            const targetPos = new THREE.Vector3(ac.east_m, ac.up_m, -ac.north_m);
             const speedMps = (ac.speed || 220) * KNOTS_TO_MPS;
             const hdgRad = THREE.MathUtils.degToRad(ac.heading || 0);
             const vel = new THREE.Vector3(
@@ -295,10 +293,18 @@ class CeilingProjectorApp {
                 -Math.cos(hdgRad) * speedMps
             );
 
+            // Scene coordinates: +X = East, +Y = Up, -Z = North
+            // Forward-compensate by pos_age so delayed/cached ADS-B fixes represent current position
+            const posAgeSec = THREE.MathUtils.clamp(Number(ac.pos_age) || 0, 0, 15);
+            const compensatedPos = new THREE.Vector3(ac.east_m, ac.up_m, -ac.north_m)
+                .addScaledVector(vel, posAgeSec);
+
+            const posKey = `${Math.round(ac.east_m || 0)},${Math.round(ac.north_m || 0)}`;
+
             let track = this.tracks.get(hex);
             if (!track) {
                 const model = createAircraftModel(ac);
-                model.root.position.copy(targetPos);
+                model.root.position.copy(compensatedPos);
                 model.root.rotation.y = -hdgRad;
                 this.scene.add(model.root);
 
@@ -313,30 +319,58 @@ class CeilingProjectorApp {
                     model,
                     contrails,
                     labelEl,
-                    pos: targetPos.clone(),
-                    targetPos: targetPos.clone(),
+                    pos: compensatedPos.clone(),
+                    targetPos: compensatedPos.clone(),
                     vel,
                     headingDeg: ac.heading || 0,
                     targetHeadingDeg: ac.heading || 0,
                     bankDeg: 0,
+                    lastRawPosKey: posKey,
                     lastSeenSec: now,
                 };
                 this.tracks.set(hex, track);
             } else {
                 const deltaHdg = shortestAngleDeltaDeg(track.targetHeadingDeg, ac.heading || 0);
+                const positionChanged = posKey !== track.lastRawPosKey;
+
                 track.data = ac;
-                track.targetPos.copy(targetPos);
                 track.vel.copy(vel);
                 track.targetHeadingDeg = ac.heading || 0;
                 // Smooth realistic banking on turns
-                track.targetBankDeg = THREE.MathUtils.clamp(deltaHdg * 1.6, -24, 24);
+                if (Math.abs(deltaHdg) > 0.3) {
+                    track.targetBankDeg = THREE.MathUtils.clamp(deltaHdg * 1.6, -24, 24);
+                }
                 track.lastSeenSec = now;
+
+                if (positionChanged) {
+                    track.lastRawPosKey = posKey;
+
+                    // Prevent backward rubber-banding from minor ADS-B timestamp jitter:
+                    // if the new fix lands slightly behind our smoothly dead-reckoned path (<1200m),
+                    // correct lateral cross-track & altitude only while keeping forward motion monotonic!
+                    const err = compensatedPos.clone().sub(track.targetPos);
+                    const horizVelLen = Math.hypot(vel.x, vel.z);
+                    if (horizVelLen > 15 && err.length() < 1200) {
+                        const fwdX = vel.x / horizVelLen;
+                        const fwdZ = vel.z / horizVelLen;
+                        const alongTrack = err.x * fwdX + err.z * fwdZ;
+                        if (alongTrack < 0) {
+                            compensatedPos.x -= fwdX * alongTrack;
+                            compensatedPos.z -= fwdZ * alongTrack;
+                        }
+                    }
+                    track.targetPos.copy(compensatedPos);
+                } else {
+                    // Unchanged (lat, lon) repeat from poll/cache: never pull plane backwards;
+                    // smoothly update altitude only while dead-reckoning continues forward.
+                    track.targetPos.y = compensatedPos.y;
+                }
             }
         }
 
-        // Remove expired aircraft smoothly
+        // Remove expired aircraft smoothly (12s grace window avoids flicker across cache polls)
         for (const [hex, track] of this.tracks.entries()) {
-            if (!seenHex.has(hex) && now - track.lastSeenSec > 6.0) {
+            if (!seenHex.has(hex) && now - track.lastSeenSec > 12.0) {
                 this.scene.remove(track.model.root);
                 for (const c of track.contrails) c.dispose();
                 track.labelEl.remove();
@@ -478,8 +512,8 @@ class CeilingProjectorApp {
         for (const track of this.tracks.values()) {
             // Extrapolate target along velocity vector
             track.targetPos.addScaledVector(track.vel, dt);
-            // Critically damped blend toward extrapolated position
-            const blend = 1.0 - Math.exp(-dt * 2.2);
+            // Smooth critically damped blend toward extrapolated position (gentle convergence, zero snap)
+            const blend = 1.0 - Math.exp(-dt * 1.35);
             track.pos.lerp(track.targetPos, blend);
 
             // Smooth yaw & bank

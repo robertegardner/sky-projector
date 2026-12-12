@@ -173,7 +173,16 @@ class RemoteSkyProvider:
         with self._lock:
             cached = self._adsb_cache.get(key)
             if cached and (now - cached[0]) < 8.0:
-                return cached[1], list(cached[2])
+                age_delta = max(0.0, now - cached[0])
+                aged = [
+                    {
+                        **row,
+                        "pos_age": round(float(row.get("pos_age") or 0.0) + age_delta, 1),
+                        "seen": round(float(row.get("seen") or 0.0) + age_delta, 1),
+                    }
+                    for row in cached[2]
+                ]
+                return cached[1], aged
 
         last_err: Exception | None = None
         for name, build_url in ADSB_SOURCES:
@@ -182,7 +191,7 @@ class RemoteSkyProvider:
                 rows = parse_readsb_remote(payload, source_name=name)
                 with self._lock:
                     self._adsb_cache[key] = (now, name, rows)
-                return name, rows
+                return name, list(rows)
             except Exception as exc:
                 last_err = exc
 
@@ -190,7 +199,16 @@ class RemoteSkyProvider:
         with self._lock:
             cached = self._adsb_cache.get(key)
             if cached and (now - cached[0]) < 45.0:
-                return cached[1], list(cached[2])
+                age_delta = max(0.0, now - cached[0])
+                aged = [
+                    {
+                        **row,
+                        "pos_age": round(float(row.get("pos_age") or 0.0) + age_delta, 1),
+                        "seen": round(float(row.get("seen") or 0.0) + age_delta, 1),
+                    }
+                    for row in cached[2]
+                ]
+                return cached[1], aged
 
         raise last_err or RuntimeError("Remote ADS-B sources unavailable")
 

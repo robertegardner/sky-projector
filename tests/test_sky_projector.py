@@ -329,7 +329,16 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 self.assertTrue(vp_body["ok"])
                 self.assertEqual(vp_body["sky"]["viewpoint"]["mode"], "address")
                 self.assertEqual(vp_body["sky"]["weather"]["cloud_cover"], 0.64)
-                self.assertTrue(any(a["callsign"] == "BAW117" for a in vp_body["sky"]["aircraft"]))
+                baw = next(a for a in vp_body["sky"]["aircraft"] if a["callsign"] == "BAW117")
+                self.assertAlmostEqual(baw["pos_age"], 0.5, delta=0.2)
+
+                # Verify cached remote calls advance pos_age smoothly instead of freezing it
+                now_box = [1000.0]
+                provider = RemoteSkyProvider(http_get=fake_http, clock=lambda: now_box[0])
+                _, first_rows = provider.fetch_aircraft(51.47, -0.45, 25.0)
+                now_box[0] = 1004.0
+                _, cached_rows = provider.fetch_aircraft(51.47, -0.45, 25.0)
+                self.assertAlmostEqual(cached_rows[0]["pos_age"], first_rows[0]["pos_age"] + 4.0, delta=0.1)
 
                 # Return to home sky cleanly
                 home_req = urllib.request.Request(
