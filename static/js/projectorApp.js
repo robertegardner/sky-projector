@@ -11,6 +11,10 @@ function shortestAngleDeltaDeg(fromDeg, toDeg) {
     return diff;
 }
 
+function escapeHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 class CeilingProjectorApp {
     constructor() {
         this.stageEl = document.getElementById('stage');
@@ -574,15 +578,18 @@ class CeilingProjectorApp {
                     track.labelEl.style.display = 'block';
                     track.labelEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy + 18).toFixed(1)}px, 0)`;
                     const d = track.data;
-                    const route = d.origin_iata && d.dest_iata ? `${d.origin_iata}→${d.dest_iata}` : (d.aircraft_type || '');
+                    const routeCodes = d.origin_iata && d.dest_iata ? `${d.origin_iata}→${d.dest_iata}` : '';
+                    const routeCities = d.origin_name && d.dest_name ? `${d.origin_name} → ${d.dest_name}` : '';
                     const altStr = d.altitude >= 18000 ? `FL${Math.round(d.altitude / 100)}` : `${d.altitude.toLocaleString()} ft`;
                     if (labelMode === 'subtle') {
-                        track.labelEl.innerHTML = `<span class="cs">${d.callsign}</span>${route ? ` <span class="meta">${route}</span>` : ''}`;
+                        const sub = routeCodes || d.aircraft_type || '';
+                        track.labelEl.innerHTML = `<span class="cs">${escapeHtml(d.callsign)}</span>${sub ? ` <span class="route">${escapeHtml(sub)}</span>` : ''}`;
                     } else {
                         track.labelEl.innerHTML =
-                            `<span class="cs">${d.callsign}</span>` +
-                            (route ? ` <span class="route">${route}</span>` : '') +
-                            `<div class="meta">${altStr} · ${Math.round(d.speed || 0)} kt · ${d.aircraft_type || d.hex}</div>`;
+                            `<span class="cs">${escapeHtml(d.callsign)}</span>` +
+                            (routeCodes ? ` <span class="route">${escapeHtml(routeCodes)}</span>` : '') +
+                            (routeCities ? `<div class="meta">${escapeHtml(routeCities)}</div>` : '') +
+                            `<div class="meta">${escapeHtml(altStr)} · ${Math.round(d.speed || 0)} kt${d.aircraft_type ? ` · ${escapeHtml(d.aircraft_type)}` : ''}</div>`;
                     }
                 } else {
                     track.labelEl.style.display = 'none';

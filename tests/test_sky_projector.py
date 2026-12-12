@@ -24,7 +24,7 @@ from astronomy import (
     solar_position,
 )
 from config_store import MASK, ConfigStore
-from remote_sky import RemoteSkyProvider, parse_readsb_remote, wmo_code_to_condition
+from remote_sky import RemoteSkyProvider, RouteResolver, parse_readsb_remote, pick_route_leg, wmo_code_to_condition
 from server import SkyProjectorServer
 from telemetry import (
     SbsStore,
@@ -207,6 +207,31 @@ class SkyProjectorTestSuite(unittest.TestCase):
 
         w = weather_to_cloud_cover({"condition": "overcast", "wind_speed": 18}, "weather")
         self.assertGreater(w["cloud_cover"], 0.8)
+
+    def test_route_resolver_resolves_and_caches_routes(self):
+        def fake_post(url, body, timeout=6.0):
+            return [
+                {
+                    "callsign": "BAW117",
+                    "_airports": [
+                        {"iata": "LHR", "location": "London", "lat": 51.47, "lon": -0.45},
+                        {"iata": "JFK", "location": "New York", "lat": 40.64, "lon": -73.78},
+                    ],
+                }
+            ]
+
+        resolver = RouteResolver(http_post=fake_post)
+        resolved = resolver.resolve_batch_now([("BAW117", 51.48, -0.44, 270.0)])
+        self.assertEqual(resolved["BAW117"]["origin_iata"], "LHR")
+        self.assertEqual(resolved["BAW117"]["dest_iata"], "JFK")
+        self.assertEqual(resolved["BAW117"]["origin_name"], "London")
+        self.assertEqual(resolved["BAW117"]["dest_name"], "New York")
+
+        planes = [{"callsign": "BAW117", "lat": 51.48, "lon": -0.44, "heading": 270.0}]
+        resolver.enrich_sync_and_queue(planes)
+        self.assertEqual(planes[0]["origin_iata"], "LHR")
+        self.assertEqual(planes[0]["dest_iata"], "JFK")
+        self.assertEqual(planes[0]["dest_name"], "New York")
 
     def test_end_to_end_server_with_mock_matrix_and_sse(self):
         mock_matrix = HTTPServer(("127.0.0.1", 0), _MockMatrixHandler)

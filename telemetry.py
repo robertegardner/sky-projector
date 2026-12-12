@@ -19,7 +19,7 @@ from astronomy import (
     latlon_alt_to_enu_meters,
     solar_position,
 )
-from remote_sky import RemoteSkyProvider
+from remote_sky import RemoteSkyProvider, RouteResolver
 
 HTTP_SUFFIXES = (
     "/data/aircraft.json",
@@ -389,10 +389,17 @@ def weather_to_cloud_cover(weather_data: dict[str, Any] | None, override: str) -
 class TelemetryEngine:
     """Polls Matrix Server + direct feeders and maintains a live sky snapshot."""
 
-    def __init__(self, config_store, on_snapshot=None, remote_sky: RemoteSkyProvider | None = None):
+    def __init__(
+        self,
+        config_store,
+        on_snapshot=None,
+        remote_sky: RemoteSkyProvider | None = None,
+        route_resolver: RouteResolver | None = None,
+    ):
         self.config_store = config_store
         self.on_snapshot = on_snapshot
         self.remote_sky = remote_sky or RemoteSkyProvider()
+        self.route_resolver = route_resolver or RouteResolver()
         self.sbs_store = SbsStore()
         self.sbs_reader = SbsTcpReader(self.sbs_store, is_mlat=False)
         self.mlat_reader = SbsTcpReader(self.sbs_store, is_mlat=True)
@@ -652,13 +659,18 @@ class TelemetryEngine:
                 "registration": ac.get("registration") or "",
                 "airline": ac.get("airline") or "",
                 "origin_iata": ac.get("origin_iata") or "",
+                "origin_name": ac.get("origin_name") or "",
                 "dest_iata": ac.get("dest_iata") or "",
+                "dest_name": ac.get("dest_name") or "",
                 "squawk": ac.get("squawk") or "",
                 "seen": round(float(ac.get("seen") or 0.0), 1),
                 "pos_age": round(float(ac.get("pos_age") or 0.0), 1),
                 "mlat": bool(ac.get("mlat", False)),
                 "source": ac.get("source") or "direct",
             })
+
+        # Enrich overhead aircraft with cached flight routes (and resolve missing ones asynchronously)
+        self.route_resolver.enrich_sync_and_queue(sky_planes)
 
         # Optional user-triggered optics calibration pass (ONLY when explicitly toggled on /control)
         cal_active = False
@@ -744,7 +756,9 @@ class TelemetryEngine:
                 "registration": "N864DA",
                 "airline": "Delta Air Lines",
                 "origin_iata": "DFW",
+                "origin_name": "Dallas/Fort Worth",
                 "dest_iata": "DTW",
+                "dest_name": "Detroit",
                 "squawk": "1200",
                 "mlat": False,
                 "source": "calibration",
@@ -768,7 +782,9 @@ class TelemetryEngine:
                 "registration": "N8601C",
                 "airline": "Southwest Airlines",
                 "origin_iata": "STL",
+                "origin_name": "St. Louis",
                 "dest_iata": "BNA",
+                "dest_name": "Nashville",
                 "squawk": "2410",
                 "mlat": False,
                 "source": "calibration",

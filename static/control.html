@@ -767,13 +767,15 @@
         return;
       }
       listEl.innerHTML = planes.map(p => {
-        const route = p.origin_iata && p.dest_iata ? `${p.origin_iata} → ${p.dest_iata}` : (p.airline || p.hex);
+        const routeCodes = p.origin_iata && p.dest_iata ? `${p.origin_iata} → ${p.dest_iata}` : '';
+        const routeCities = p.origin_name && p.dest_name ? `${p.origin_name} → ${p.dest_name}` : '';
         const alt = p.altitude >= 18000 ? `FL${Math.round(p.altitude / 100)}` : `${p.altitude.toLocaleString()} ft`;
+        const subParts = [routeCities, p.airline, p.source.toUpperCase()].filter(Boolean).join(' · ');
         return `
           <div class="flight-item">
             <div>
-              <div class="cs">${p.callsign} <span class="sub">${p.aircraft_type || ''}</span></div>
-              <div class="sub">${route} · ${p.source.toUpperCase()}</div>
+              <div class="cs">${escapeHtml(p.callsign)} ${routeCodes ? `<span style="color:var(--accent);">${escapeHtml(routeCodes)}</span>` : ''} <span class="sub">${escapeHtml(p.aircraft_type || '')}</span></div>
+              <div class="sub">${escapeHtml(subParts || p.hex)}</div>
             </div>
             <div class="metrics">
               <div>${alt} · ${Math.round(p.speed)} kt</div>
