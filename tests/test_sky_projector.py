@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from airports_data import lookup_airport
+from airports_data import compute_runway_spotter_site, lookup_airport
 from astronomy import (
     apply_time_override,
     bearing_deg,
@@ -399,6 +399,8 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 sl_ctrl = urllib.request.urlopen(f"{base}/skylight/control").read().decode("utf-8")
                 self.assertIn("Ceiling Tracker", sl_ctrl)
                 self.assertIn("Planetarium mode", sl_ctrl)
+                spotter_html = urllib.request.urlopen(f"{base}/spotter").read().decode("utf-8")
+                self.assertIn("gl-canvas", spotter_html)
                 three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()
                 self.assertGreater(len(three_js), 500_000)
 
@@ -567,6 +569,30 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 now_box[0] = 1004.0
                 _, cached_rows = provider.fetch_aircraft(51.47, -0.45, 25.0)
                 self.assertAlmostEqual(cached_rows[0]["pos_age"], first_rows[0]["pos_age"] + 4.0, delta=0.1)
+
+                # Verify one-click Runway Spotter auto-preset & active threshold solver
+                ksan = lookup_airport("KSAN")
+                east_flow = compute_runway_spotter_site(
+                    ksan,
+                    [{"lat": 32.742, "lon": -117.245, "altitude": 950, "heading": 105.0}],
+                )
+                self.assertEqual(east_flow["runway_ident"], "09")
+                self.assertEqual(east_flow["inbound_count"], 1)
+
+                sp_req = urllib.request.Request(
+                    f"{base}/api/spotter-preset",
+                    data=json.dumps({"airport": "KSAN", "target": "both", "demo_pass": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(sp_req) as resp:
+                    sp_body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(sp_body["ok"])
+                self.assertEqual(sp_body["config"]["projector"]["projection_mode"], "spotter")
+                self.assertEqual(sp_body["config"]["projector"]["visual_style"], "photoreal")
+                self.assertAlmostEqual(sp_body["config"]["skylight"]["radiusMiles"], 2.5)
+                self.assertEqual(sp_body["config"]["skylight"]["projectionMode"], "sky")
+                self.assertTrue(any(a["callsign"] == "SWA3115" for a in sp_body["sky"]["aircraft"]))
 
                 # Return to home sky cleanly
                 home_req = urllib.request.Request(

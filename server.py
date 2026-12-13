@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from airports_data import lookup_airport
+from airports_data import compute_runway_spotter_site, find_nearest_airport, lookup_airport
 from config_store import ConfigStore
 from telemetry import TelemetryEngine
 
@@ -202,7 +202,7 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if path in ("/", "/projector"):
+        if path in ("/", "/projector", "/spotter"):
             self._send_file(STATIC_DIR / "projector.html")
             return
         if path == "/control":
@@ -325,8 +325,131 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/calibration-flight":
             enabled = bool(body.get("enabled", True))
             duration = float(body.get("duration_sec", 90.0))
-            self.server.telemetry.set_calibration_flight(enabled, duration_sec=duration)
-            self._send_json({"ok": True, "calibration_active": enabled})
+            cal_mode = str(body.get("mode") or "optics").strip().lower()
+            self.server.telemetry.set_calibration_flight(enabled, duration_sec=duration, mode=cal_mode)
+            self._send_json({"ok": True, "calibration_active": enabled, "mode": cal_mode})
+            return
+
+        if path == "/api/spotter-preset":
+            raw_code = str(body.get("airport") or "auto").strip().upper()
+            target = str(body.get("target") or "both").strip().lower()
+            cache_dir = self.server.config_store.path.parent
+            cfg_now = self.server.config_store.get()
+
+            ap: dict[str, Any] | None = None
+            best_rows: list[dict[str, Any]] = []
+            best_site: dict[str, Any] | None = None
+
+            if raw_code and raw_code != "AUTO":
+                try:
+                    ap = lookup_airport(raw_code, cache_dir=cache_dir)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=404)
+                    return
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=502)
+                    return
+                try:
+                    _, best_rows = self.server.telemetry.remote_sky.fetch_aircraft(ap["lat"], ap["lon"], 14.0)
+                except Exception:
+                    best_rows = []
+                best_site = compute_runway_spotter_site(ap, best_rows, offset_miles=0.55)
+            else:
+                # Auto-pick: if user already teleported to an airport address, check it first; otherwise scan major jet hubs
+                vp_now = cfg_now["viewpoint"]
+                near_cur = None
+                if vp_now.get("mode") == "address" and vp_now.get("lat") is not None and vp_now.get("lon") is not None:
+                    near_cur = cfg_now.get("skylight", {}).get("airport") or find_nearest_airport(
+                        float(vp_now["lat"]), float(vp_now["lon"]), max_miles=18.0
+                    )
+
+                hub_codes = ["KLAX", "KSFO", "KORD", "KDCA", "KSAN"]
+                candidates_ap: list[dict[str, Any]] = []
+                if isinstance(near_cur, dict) and near_cur.get("runways"):
+                    candidates_ap.append(near_cur)
+                for hc in hub_codes:
+                    try:
+                        hap = lookup_airport(hc, cache_dir=cache_dir)
+                        if not any(x.get("icao") == hap.get("icao") for x in candidates_ap):
+                            candidates_ap.append(hap)
+                    except Exception:
+                        pass
+
+                for cand_ap in candidates_ap:
+                    rows: list[dict[str, Any]] = []
+                    try:
+                        _, rows = self.server.telemetry.remote_sky.fetch_aircraft(cand_ap["lat"], cand_ap["lon"], 14.0)
+                    except Exception:
+                        rows = []
+                    site = compute_runway_spotter_site(cand_ap, rows, offset_miles=0.55)
+                    if best_site is None or site["inbound_count"] > best_site["inbound_count"]:
+                        ap = cand_ap
+                        best_rows = rows
+                        best_site = site
+                    if site["inbound_count"] >= 2:
+                        break
+
+            assert ap is not None and best_site is not None
+            rwy_label = f"{ap['name']} Runway {best_site['runway_ident']} Final"
+
+            patch_cfg: dict[str, Any] = {
+                "viewpoint": {
+                    "mode": "address",
+                    "address": ap.get("fullName") or rwy_label,
+                    "label": rwy_label,
+                    "lat": best_site["spotter_lat"],
+                    "lon": best_site["spotter_lon"],
+                    "elev_ft": 0.0,
+                },
+            }
+            if target in ("both", "3d"):
+                patch_cfg["projector"] = {
+                    "visual_style": "photoreal",
+                    "projection_mode": "spotter",
+                    "sky_mode": "full_sky",
+                    "labels": "detailed",
+                    "max_range_miles": 6.5,
+                    "min_elevation_deg": 0.0,
+                    "trail_seconds": 35,
+                    "spotter_bearing_deg": best_site["approach_from_deg"],
+                    "spotter_auto_track": True,
+                    "spotter_zoom": True,
+                }
+            if target in ("both", "skylight"):
+                patch_cfg["skylight"] = {
+                    "radiusMiles": 2.5,
+                    "projectionMode": "sky",
+                    "glyphSizePx": 30,
+                    "trailSeconds": 35,
+                    "minAltitudeFt": 0,
+                    "hideOnGround": False,
+                    "showAirport": True,
+                    "airport": ap,
+                    "rangeRings": False,
+                    "compass": True,
+                    "showDestArc": True,
+                    "showRouteDetail": True,
+                    "theme": "ambient",
+                }
+
+            self.server.config_store.update(patch_cfg)
+
+            want_demo = bool(body.get("demo_pass", False)) or (
+                best_site["inbound_count"] == 0 and bool(body.get("demo_if_empty", True))
+            )
+            if want_demo:
+                self.server.telemetry.set_calibration_flight(True, duration_sec=120.0, mode="landing")
+            else:
+                self.server.telemetry.set_calibration_flight(False)
+
+            snap = self.server.telemetry.poll_once()
+            self._send_json({
+                "ok": True,
+                "spotter": best_site,
+                "demo_landing_active": want_demo,
+                "config": self.server.config_store.get_public(),
+                "sky": snap,
+            })
             return
 
         if path == "/api/viewpoint":

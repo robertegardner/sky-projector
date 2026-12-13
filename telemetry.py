@@ -494,6 +494,7 @@ class TelemetryEngine:
         self._weather_fetched_at = 0.0
         self._calibration_until = 0.0
         self._calibration_started_at = 0.0
+        self._calibration_mode = "optics"
         self._latest_snapshot: dict[str, Any] = self._empty_snapshot()
 
     def _empty_snapshot(self) -> dict[str, Any]:
@@ -530,12 +531,13 @@ class TelemetryEngine:
         self.sbs_reader.stop()
         self.mlat_reader.stop()
 
-    def set_calibration_flight(self, enabled: bool, duration_sec: float = 90.0) -> bool:
+    def set_calibration_flight(self, enabled: bool, duration_sec: float = 90.0, mode: str = "optics") -> bool:
         now = time.time()
         with self._lock:
             if enabled:
                 self._calibration_started_at = now
                 self._calibration_until = now + duration_sec
+                self._calibration_mode = "landing" if mode == "landing" else "optics"
             else:
                 self._calibration_until = 0.0
         self.poll_once()
@@ -777,16 +779,41 @@ class TelemetryEngine:
                     p["dest_iata"] = ""
                     p["dest_name"] = ""
 
-        # Optional user-triggered optics calibration pass (ONLY when explicitly toggled on /control)
+        custom_ap = sl_cfg.get("airport")
+        if (
+            isinstance(custom_ap, dict)
+            and isinstance(custom_ap.get("lat"), (int, float))
+            and isinstance(custom_ap.get("lon"), (int, float))
+            and haversine_miles(obs_lat, obs_lon, float(custom_ap["lat"]), float(custom_ap["lon"])) <= max(35.0, fetch_range * 1.3)
+        ):
+            active_airport = custom_ap
+        else:
+            active_airport = find_nearest_airport(obs_lat, obs_lon)
+
+        # Optional user-triggered optics calibration or 737 ILS landing demo pass
         cal_active = False
+        cal_mode = "optics"
         with self._lock:
             if now < self._calibration_until:
                 cal_active = True
                 elapsed = now - self._calibration_started_at
+                cal_mode = self._calibration_mode
             else:
                 elapsed = 0.0
         if cal_active:
-            sky_planes.extend(self._build_calibration_passes(obs_lat, obs_lon, obs_elev, elapsed))
+            if cal_mode == "landing":
+                sky_planes.extend(
+                    self._build_landing_demo_passes(
+                        obs_lat,
+                        obs_lon,
+                        obs_elev,
+                        elapsed,
+                        float(proj.get("spotter_bearing_deg") or 100.0),
+                        active_airport,
+                    )
+                )
+            else:
+                sky_planes.extend(self._build_calibration_passes(obs_lat, obs_lon, obs_elev, elapsed))
 
         sky_planes.sort(key=lambda p: p["elevation_deg"], reverse=True)
 
@@ -802,17 +829,6 @@ class TelemetryEngine:
             weather = weather_to_cloud_cover(self._weather_cache, proj["cloud_override"])
         status = "LIVE" if active_sources else ("CALIBRATING" if cal_active else "WAITING")
 
-        custom_ap = sl_cfg.get("airport")
-        if (
-            isinstance(custom_ap, dict)
-            and isinstance(custom_ap.get("lat"), (int, float))
-            and isinstance(custom_ap.get("lon"), (int, float))
-            and haversine_miles(obs_lat, obs_lon, float(custom_ap["lat"]), float(custom_ap["lon"])) <= max(35.0, fetch_range * 1.3)
-        ):
-            active_airport = custom_ap
-        else:
-            active_airport = find_nearest_airport(obs_lat, obs_lon)
-
         snapshot = {
             "ts": round(now, 3),
             "status": status,
@@ -826,6 +842,7 @@ class TelemetryEngine:
             "projector": proj,
             "skylight": sl_cfg,
             "calibration_active": cal_active,
+            "calibration_mode": cal_mode if cal_active else "",
             "count": len(sky_planes),
             "aircraft": sky_planes,
         }
@@ -834,6 +851,95 @@ class TelemetryEngine:
         if self.on_snapshot:
             self.on_snapshot(snapshot)
         return snapshot
+
+    @staticmethod
+    def _build_landing_demo_passes(
+        obs_lat: float,
+        obs_lon: float,
+        obs_elev: float,
+        elapsed: float,
+        approach_from_deg: float,
+        airport: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Realistic 3.0° ILS short-final Boeing 737 passes flying from 3.4 mi uprange along
+        `approach_from_deg`, crossing directly over the spotter at ~195 ft AGL, and flaring
+        onto the runway threshold 0.55 mi downstream.
+        """
+        dest_iata = (airport.get("name") if airport else None) or "SFO"
+        dest_city = "San Francisco" if dest_iata == "SFO" else (airport.get("fullName", "").split(" International")[0] if airport else "Airport")
+        dest_lat = float(airport["lat"]) if (airport and "lat" in airport) else obs_lat
+        dest_lon = float(airport["lon"]) if (airport and "lon" in airport) else obs_lon
+
+        landing_hdg = (approach_from_deg + 180.0) % 360.0
+        app_rad = math.radians(approach_from_deg)
+        ux_from = math.sin(app_rad)
+        uy_from = math.cos(app_rad)
+        cos_lat = max(0.15, math.cos(math.radians(obs_lat)))
+
+        specs = [
+            ("DEM738", "SWA3115", "B738", "N8712L", "Southwest Airlines", "DEN", "Denver", 0.0, 142.0),
+            ("DEM739", "UAL1430", "B739", "N68821", "United Airlines", "ORD", "Chicago", 42.0, 146.0),
+        ]
+        cycle_sec = 84.0
+        threshold_downrange_m = 885.0  # 0.55 mi downstream from spotter
+        glideslope_tan = math.tan(math.radians(3.0))
+
+        out: list[dict[str, Any]] = []
+        for hx, cs, ac_type, reg, airline, orig_iata, orig_city, phase_sec, gs_kt in specs:
+            gs_mps = gs_kt * 0.514444
+            t_in_cycle = (elapsed + phase_sec) % cycle_sec
+            # Start 4,900 m (~3.05 mi) uprange along approach_from_deg, fly past spotter (0 m) to -1,230 m
+            uprange_m = 4900.0 - gs_mps * t_in_cycle
+            east_m = ux_from * uprange_m
+            north_m = uy_from * uprange_m
+
+            dist_to_threshold_m = max(0.0, uprange_m + threshold_downrange_m)
+            agl_m = max(4.0, 15.0 + dist_to_threshold_m * glideslope_tan)
+            alt_msl_ft = int(round(obs_elev + agl_m / 0.3048))
+            vrate_fpm = -720 if uprange_m > -650.0 else (-180 if uprange_m > -920.0 else 0)
+            cur_gs = gs_kt if uprange_m > -885.0 else max(65.0, gs_kt - (-885.0 - uprange_m) * 0.18)
+
+            horiz_m = math.hypot(east_m, north_m)
+            dist_mi = horiz_m / 1609.344
+            elev_deg = 89.5 if horiz_m < 1.5 else math.degrees(math.atan2(agl_m, horiz_m))
+            brg_deg = landing_hdg if horiz_m < 1.5 else (math.degrees(math.atan2(east_m, north_m)) + 360.0) % 360.0
+            lat = obs_lat + north_m / 110540.0
+            lon = obs_lon + east_m / (111320.0 * cos_lat)
+
+            out.append({
+                "hex": hx,
+                "callsign": cs,
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "altitude": alt_msl_ft,
+                "speed": round(cur_gs, 1),
+                "heading": round(landing_hdg, 1),
+                "vert_rate": vrate_fpm,
+                "distance_mi": round(dist_mi, 2),
+                "bearing": round(brg_deg, 1),
+                "elevation_deg": round(elev_deg, 1),
+                "east_m": round(east_m, 1),
+                "up_m": round(agl_m, 1),
+                "north_m": round(north_m, 1),
+                "aircraft_type": ac_type,
+                "category": "A3",
+                "registration": reg,
+                "airline": airline,
+                "origin_iata": orig_iata,
+                "origin_name": orig_city,
+                "dest_iata": dest_iata,
+                "dest_name": dest_city,
+                "dest_lat": dest_lat,
+                "dest_lon": dest_lon,
+                "dest_bearing": round(landing_hdg, 1),
+                "miles_to_go": max(1, int(round(dist_to_threshold_m / 1609.344))),
+                "squawk": "1200",
+                "pos_age": 0.0,
+                "mlat": False,
+                "source": "demo_landing",
+            })
+        return out
 
     @staticmethod
     def _build_calibration_passes(

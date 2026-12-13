@@ -63,6 +63,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "show_stars_in_black_mode": True,
         "calibration_grid": False,
         "brightness": 1.0,
+        "spotter_bearing_deg": 100.0,
+        "spotter_auto_track": True,
+        "spotter_zoom": True,
     },
     "skylight": {
         "radiusMiles": 6.0,
@@ -210,7 +213,7 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     proj = merged["projector"]
     if proj.get("visual_style") not in ("skylight", "photoreal"):
         proj["visual_style"] = "skylight"
-    if proj.get("projection_mode") not in ("sky", "map"):
+    if proj.get("projection_mode") not in ("sky", "map", "spotter"):
         proj["projection_mode"] = "map"
     if proj.get("sky_mode") not in ("full_sky", "true_black"):
         proj["sky_mode"] = "true_black"
@@ -227,7 +230,7 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
         proj["north_offset_deg"] = 0.0
     proj["fov_deg"] = _clamp(proj.get("fov_deg"), 40.0, 145.0, 96.0)
     proj["min_elevation_deg"] = _clamp(proj.get("min_elevation_deg"), 0.0, 80.0, 8.0)
-    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 3.0, 150.0, 25.0)
+    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 1.5, 150.0, 25.0)
     proj["scale_boost"] = _clamp(proj.get("scale_boost"), 0.4, 16.0, 1.0)
     proj["trail_seconds"] = int(_clamp(proj.get("trail_seconds"), 0, 180, 45))
     proj["show_constellations"] = bool(proj.get("show_constellations", True))
@@ -243,6 +246,13 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     proj["show_stars_in_black_mode"] = bool(proj.get("show_stars_in_black_mode", True))
     proj["calibration_grid"] = bool(proj.get("calibration_grid", False))
     proj["brightness"] = _clamp(proj.get("brightness"), 0.25, 1.5, 1.0)
+    try:
+        sb_raw = float(proj.get("spotter_bearing_deg", 100.0))
+        proj["spotter_bearing_deg"] = (sb_raw % 360.0) if sb_raw == sb_raw else 100.0
+    except (TypeError, ValueError):
+        proj["spotter_bearing_deg"] = 100.0
+    proj["spotter_auto_track"] = bool(proj.get("spotter_auto_track", True))
+    proj["spotter_zoom"] = bool(proj.get("spotter_zoom", True))
 
     sl = merged["skylight"]
     sl["radiusMiles"] = _clamp(sl.get("radiusMiles"), 0.5, 100.0, 6.0)

@@ -679,6 +679,26 @@
 
       appEl.innerHTML = `
         <section class="section">
+          <h2 class="section-title">Runway Threshold Demo</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label">
+                <span>End-of-Runway Landing Pass</span>
+                <span class="row-hint">Auto-sets 2.5 mi radius, Sky Dome, 30px glyphs, runways ON, 0.55 mi off active threshold</span>
+              </div>
+              <div class="row-control" style="gap:8px; flex-wrap:wrap;">
+                <button type="button" class="loc-btn" id="btn-auto-threshold" style="border-color:var(--accent); color:#fff; background:rgba(155,126,207,0.26);">
+                  🛬 Auto-Set Runway Spotter
+                </button>
+                <button type="button" class="loc-btn" id="btn-demo-737">
+                  ✈️ Demo 737 Pass
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
           <h2 class="section-title">Location</h2>
           <div class="section-body">
             <div class="row">
@@ -1062,6 +1082,43 @@
     }
 
     function wireEvents(obs, activeAp) {
+      document.getElementById('btn-auto-threshold')?.addEventListener('click', async () => {
+        geoMsg = 'aligning with active landing runway threshold…';
+        geoIsErr = false;
+        render();
+        try {
+          const r = await fetch('/api/spotter-preset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ airport: 'auto', target: 'both', demo_if_empty: true }),
+          });
+          const data = await r.json();
+          if (data.ok && data.sky) {
+            const sp = data.spotter || {};
+            geoMsg = `Stationed at ${sp.airport_code} Runway ${sp.runway_ident} Final (2.5 mi · Sky Dome)`;
+            onSnapshot(data.sky);
+          } else {
+            geoMsg = data.error || 'Failed to configure threshold preset';
+            geoIsErr = true;
+          }
+        } catch {
+          geoMsg = 'Failed to configure threshold preset';
+          geoIsErr = true;
+        }
+        render();
+      });
+
+      document.getElementById('btn-demo-737')?.addEventListener('click', async () => {
+        geoMsg = 'spawned SWA3115 (Boeing 737-800) on 3° short final!';
+        geoIsErr = false;
+        render();
+        await fetch('/api/calibration-flight', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: true, duration_sec: 120, mode: 'landing' }),
+        }).catch(() => {});
+      });
+
       // Location search
       const locInput = document.getElementById('loc-input');
       const submitLoc = () => { if (locInput.value.trim()) changeLocationQuery(locInput.value); };

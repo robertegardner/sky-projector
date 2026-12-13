@@ -113,12 +113,31 @@ class CeilingProjectorApp {
         this.renderer.setClearColor(0x000000, 1);
 
         this.scene = new THREE.Scene();
-        this.camera = new THREE.PerspectiveCamera(96, window.innerWidth / Math.max(1, window.innerHeight), 10, 40000);
+        this.camera = new THREE.PerspectiveCamera(96, window.innerWidth / Math.max(1, window.innerHeight), 1.2, 42000);
         this.camera.position.set(0, 0, 0);
         this.camera.up.set(0, 0, -1);
         this.camera.lookAt(0, 1000, 0);
         this.skyDome = new SkyDomeSystem(this.scene);
         this.skyDome.stars.visible = false;
+
+        // 3D Runway Spotter World Layer (1:1 meter aircraft, 3D runway tarmac, threshold markings & ALS strobe rabbit)
+        this.spotterWorldGroup = new THREE.Group();
+        this.spotterWorldGroup.visible = false;
+        this.scene.add(this.spotterWorldGroup);
+        this.spotterRunwayGroup = new THREE.Group();
+        this.spotterWorldGroup.add(this.spotterRunwayGroup);
+        this.worldCraftNodes = new Map();
+        this._alsRabbitSprites = [];
+        this._spotterRunwayKey = '';
+        this._spotterLookDir = new THREE.Vector3(1, 0.12, 0).normalize();
+        this._spotterFov = 42;
+        this._spotterTargetHex = null;
+        this._spotterLockSince = 0;
+        this._spotterManualOverride = false;
+        this._spotterManualAz = 100;
+        this._spotterManualEl = 8;
+        this._spotterManualFov = null;
+        this._spotterDrag = { active: false, moved: false, startX: 0, startY: 0, az0: 0, el0: 0 };
 
         // 2. Distortion-Free 3D PBR Orthographic Aircraft Renderer (for 'photoreal' mode — zero wide-angle warp!)
         this.craftRenderer = new THREE.WebGLRenderer({
@@ -184,6 +203,9 @@ class CeilingProjectorApp {
             show_stars_in_black_mode: true,
             calibration_grid: false,
             brightness: 1.0,
+            spotter_bearing_deg: 100,
+            spotter_auto_track: true,
+            spotter_zoom: true,
         };
 
         this.w = window.innerWidth;
@@ -216,12 +238,65 @@ class CeilingProjectorApp {
         }, { passive: true });
         wakeCursor();
 
+        this.stageEl.addEventListener('mousedown', (e) => {
+            if (!this._isSpotterActive() || e.button !== 0) return;
+            const curAz = ((Math.atan2(this._spotterLookDir.x, -this._spotterLookDir.z) * (180 / Math.PI)) % 360 + 360) % 360;
+            const curEl = Math.asin(THREE.MathUtils.clamp(this._spotterLookDir.y, -0.99, 0.99)) * (180 / Math.PI);
+            this._spotterDrag = {
+                active: true,
+                moved: false,
+                startX: e.clientX,
+                startY: e.clientY,
+                az0: this._spotterManualOverride ? this._spotterManualAz : curAz,
+                el0: this._spotterManualOverride ? this._spotterManualEl : curEl,
+            };
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!this._spotterDrag.active) return;
+            const dx = e.clientX - this._spotterDrag.startX;
+            const dy = e.clientY - this._spotterDrag.startY;
+            if (Math.hypot(dx, dy) > 5) {
+                this._spotterDrag.moved = true;
+                this._spotterManualOverride = true;
+                const degPerPx = (this._spotterFov || 42) / Math.max(320, this.h);
+                this._spotterManualAz = ((this._spotterDrag.az0 - dx * degPerPx) % 360 + 360) % 360;
+                this._spotterManualEl = THREE.MathUtils.clamp(this._spotterDrag.el0 + dy * degPerPx, -6, 87);
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (this._spotterDrag.active) {
+                const wasMoved = this._spotterDrag.moved;
+                this._spotterDrag.active = false;
+                if (wasMoved) {
+                    this._swallowNextClick = true;
+                    setTimeout(() => { this._swallowNextClick = false; }, 0);
+                }
+            }
+        });
+
+        this.stageEl.addEventListener('wheel', (e) => {
+            if (!this._isSpotterActive()) return;
+            e.preventDefault();
+            const cur = this._spotterManualFov ?? this._spotterFov ?? 42;
+            this._spotterManualFov = THREE.MathUtils.clamp(cur + Math.sign(e.deltaY) * 3.5, 10, 82);
+        }, { passive: false });
+
         this.stageEl.addEventListener('click', (e) => {
+            if (this._swallowNextClick) {
+                this._swallowNextClick = false;
+                return;
+            }
             const hit = this._findNearestPickable(e.clientX, e.clientY);
             if (!hit) {
                 this.selectedHex = null;
             } else {
                 this.selectedHex = this.selectedHex === hit.hex ? null : hit.hex;
+                if (this._isSpotterActive() && this.selectedHex) {
+                    this._spotterTargetHex = this.selectedHex;
+                    this._spotterManualOverride = false;
+                }
             }
         });
 
@@ -285,10 +360,35 @@ class CeilingProjectorApp {
                     next === 'skylight' ? 'Style: Skylight Luminous' : 'Style: Photorealistic Airframe'
                 );
             } else if (k === 'p') {
-                const next = this.projectorCfg.projection_mode === 'map' ? 'sky' : 'map';
+                const order = ['map', 'sky', 'spotter'];
+                const cur = this.projectorCfg.projection_mode || 'map';
+                const next = order[(order.indexOf(cur) + 1) % order.length];
+                const labels = {
+                    map: 'Projection: Flat Sky Plan (Straight Paths)',
+                    sky: 'Projection: Look-Up Sky Dome',
+                    spotter: 'Projection: 3D Runway Spotter (First-Person Approach)',
+                };
+                this._spotterManualOverride = false;
+                this._spotterManualFov = null;
+                this._pushProjectorPatch({ projection_mode: next }, labels[next]);
+            } else if (k === 's') {
+                const next = this._isSpotterActive() ? 'map' : 'spotter';
+                this._spotterManualOverride = false;
+                this._spotterManualFov = null;
                 this._pushProjectorPatch(
-                    { projection_mode: next },
-                    next === 'map' ? 'Projection: Flat Sky Plan (Straight Paths)' : 'Projection: Look-Up Sky Dome'
+                    {
+                        projection_mode: next,
+                        ...(next === 'spotter' ? { visual_style: 'photoreal', sky_mode: 'full_sky', min_elevation_deg: 0 } : {}),
+                    },
+                    next === 'spotter' ? '3D Runway Spotter Mode ON' : 'Ceiling Projection Mode'
+                );
+            } else if (e.key === ' ' && this._isSpotterActive()) {
+                e.preventDefault();
+                this._spotterManualOverride = !this._spotterManualOverride;
+                if (!this._spotterManualOverride) this._spotterManualFov = null;
+                this._showToast(
+                    this._spotterManualOverride ? 'Spotter Free-Look (Drag to pan · Space to Auto-Lock)' : 'Spotter Auto-Lock Engaged',
+                    2400
                 );
             } else if (k === 'b') {
                 const next = this.projectorCfg.sky_mode === 'full_sky' ? 'true_black' : 'full_sky';
@@ -314,7 +414,7 @@ class CeilingProjectorApp {
                 this._pushProjectorPatch({ north_offset_deg: next }, `North Offset: ${next.toFixed(0)}°`);
             } else if (k === 'h') {
                 this._showToast(
-                    `${window.location.origin}/control · Keys: V Style · P Flat/Dome · B Black/Sky · L Labels · A Address · C Grid · F Full`,
+                    `${window.location.origin}/control · Keys: S Spotter · V Style · P Mode · B Black/Sky · L Labels · A Address · F Full`,
                     5200
                 );
             }
@@ -692,25 +792,32 @@ class CeilingProjectorApp {
         return -Math.PI / 2;
     }
 
+    _isSpotterActive() {
+        return window.location.pathname === '/spotter' || this.projectorCfg.projection_mode === 'spotter';
+    }
+
     _applyOpticalTransforms() {
         const cfg = this.projectorCfg;
 
-        // WebGL sky dome camera alignment (used when sky_mode == 'full_sky')
-        const fov = THREE.MathUtils.clamp(cfg.fov_deg || 96, 40, 145);
-        if (Math.abs(this.camera.fov - fov) > 0.05) {
-            this.camera.fov = fov;
-            this.camera.updateProjectionMatrix();
+        if (!this._isSpotterActive()) {
+            // WebGL sky dome camera alignment (used when sky_mode == 'full_sky')
+            const fov = THREE.MathUtils.clamp(cfg.fov_deg || 96, 40, 145);
+            if (Math.abs(this.camera.fov - fov) > 0.05) {
+                this.camera.fov = fov;
+                this.camera.updateProjectionMatrix();
+            }
+            this.camera.position.set(0, 0, 0);
+            const northRad = THREE.MathUtils.degToRad(cfg.north_offset_deg || 0);
+            this.camera.up.set(-Math.sin(northRad), 0, -Math.cos(northRad));
+            this.camera.lookAt(0, 1000, 0);
         }
-        const northRad = THREE.MathUtils.degToRad(cfg.north_offset_deg || 0);
-        this.camera.up.set(-Math.sin(northRad), 0, -Math.cos(northRad));
-        this.camera.lookAt(0, 1000, 0);
 
         // Keep stageEl strictly for keystone (mirrorX/mirrorY happen in projection math so text never mirrors backwards!)
         const kx = (cfg.keystone_x || 0) * 35;
         const ky = (cfg.keystone_y || 0) * 35;
         this.stageEl.style.transform = `perspective(1200px) rotateY(${kx}deg) rotateX(${ky}deg)`;
 
-        const feather = THREE.MathUtils.clamp(cfg.edge_feather ?? 0.12, 0, 0.5);
+        const feather = this._isSpotterActive() ? 0 : THREE.MathUtils.clamp(cfg.edge_feather ?? 0.12, 0, 0.5);
         if (feather <= 0.005) {
             this.vignetteEl.style.background = 'none';
         } else {
@@ -727,6 +834,15 @@ class CeilingProjectorApp {
         const dt = Math.min(0.1, Math.max(0.001, (nowMs - this._prevTimeMs) * 0.001));
         this._prevTimeMs = nowMs;
         this._elapsed += dt;
+
+        if (this._isSpotterActive()) {
+            this._animateSpotter3D(nowMs, dt);
+            return;
+        }
+        if (this.spotterWorldGroup.visible) {
+            this.spotterWorldGroup.visible = false;
+            this._applyOpticalTransforms();
+        }
 
         const cfg = this.projectorCfg;
         const astronomy = this.latestSky?.astronomy;
@@ -1124,13 +1240,40 @@ class CeilingProjectorApp {
         for (const hex of Array.from(this.craftNodes.keys())) {
             this._removeCraftNode(hex);
         }
+        for (const hex of Array.from(this.worldCraftNodes.keys())) {
+            this._removeCraftNode(hex);
+        }
     }
 
     _removeCraftNode(hex) {
         const entry = this.craftNodes.get(hex);
-        if (!entry) return;
-        this.craftScene.remove(entry.screenPivot);
-        this.craftNodes.delete(hex);
+        if (entry) {
+            this.craftScene.remove(entry.screenPivot);
+            this.craftNodes.delete(hex);
+        }
+        const wEntry = this.worldCraftNodes.get(hex);
+        if (wEntry) {
+            this.spotterWorldGroup.remove(wEntry.model.root);
+            this.worldCraftNodes.delete(hex);
+        }
+    }
+
+    _ensureWorldCraftNode(tr) {
+        const liveryKey = resolveLiveryKey(tr.data.callsign, tr.data.airline, tr.hex);
+        const modelKey = `${tr.lockedFamily}|${liveryKey}|${tr.data.aircraft_type || ''}`;
+        let entry = this.worldCraftNodes.get(tr.hex);
+        if (entry && entry.modelKey !== modelKey) {
+            this.spotterWorldGroup.remove(entry.model.root);
+            this.worldCraftNodes.delete(tr.hex);
+            entry = null;
+        }
+        if (!entry) {
+            const model = createAircraftModel(tr.data, tr.lockedFamily);
+            this.spotterWorldGroup.add(model.root);
+            entry = { model, modelKey };
+            this.worldCraftNodes.set(tr.hex, entry);
+        }
+        return entry;
     }
 
     _ensureCraftNode(tr) {
@@ -1681,6 +1824,625 @@ class CeilingProjectorApp {
             ctx.fillText(lbl, cx + dx * 1.045, cy + dy * 1.045);
         }
         ctx.restore();
+    }
+
+    // ── 3D Perspective Runway Spotter Mode (First-Person Approach Threshold View) ─────────
+
+    _syncSpotterRunways(airport, observer) {
+        const key = airport && observer
+            ? `${airport.icao || airport.name}:${observer.lat.toFixed(4)},${observer.lon.toFixed(4)}`
+            : 'none';
+        if (this._spotterRunwayKey === key) return;
+        this._spotterRunwayKey = key;
+
+        while (this.spotterRunwayGroup.children.length) {
+            this.spotterRunwayGroup.remove(this.spotterRunwayGroup.children[0]);
+        }
+        this._alsRabbitSprites = [];
+        if (!airport || !observer || !Array.isArray(airport.runways)) return;
+
+        const cosLat = Math.cos(observer.lat * DEG_TO_RAD);
+        const toXZ = (lat, lon) => ({
+            x: (lon - observer.lon) * cosLat * 111320,
+            z: -(lat - observer.lat) * 110540,
+        });
+
+        const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1a202a, roughness: 0.9, metalness: 0.08 });
+        const stripeMat = new THREE.MeshBasicMaterial({ color: 0xdbe4f0 });
+        const lightTex = (() => {
+            const c = document.createElement('canvas');
+            c.width = 64;
+            c.height = 64;
+            const g = c.getContext('2d');
+            const gr = g.createRadialGradient(32, 32, 1, 32, 32, 30);
+            gr.addColorStop(0, 'rgba(255,255,255,1)');
+            gr.addColorStop(0.22, 'rgba(255,255,255,0.75)');
+            gr.addColorStop(1, 'rgba(255,255,255,0)');
+            g.fillStyle = gr;
+            g.fillRect(0, 0, 64, 64);
+            return new THREE.CanvasTexture(c);
+        })();
+
+        const makeGroundLight = (hexColor, scale) => {
+            const sm = new THREE.SpriteMaterial({
+                map: lightTex,
+                color: hexColor,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+            });
+            const sp = new THREE.Sprite(sm);
+            sp.scale.set(scale, scale, 1);
+            return sp;
+        };
+
+        let nearestThresh = null;
+        let nearestDist = Infinity;
+
+        for (const rwy of airport.runways) {
+            if (!Array.isArray(rwy.le) || !Array.isArray(rwy.he)) continue;
+            const a = toXZ(rwy.le[0], rwy.le[1]);
+            const b = toXZ(rwy.he[0], rwy.he[1]);
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const lenM = Math.hypot(dx, dz);
+            if (lenM < 120) continue;
+            const widthM = Math.max(24, (rwy.widthFt || 150) * 0.3048);
+            const yaw = Math.atan2(dx, dz);
+
+            const rwyGroup = new THREE.Group();
+            rwyGroup.position.set((a.x + b.x) * 0.5, 0.08, (a.z + b.z) * 0.5);
+            rwyGroup.rotation.y = yaw;
+
+            const tarmac = new THREE.Mesh(new THREE.PlaneGeometry(widthM, lenM), asphaltMat);
+            tarmac.rotation.x = -Math.PI / 2;
+            rwyGroup.add(tarmac);
+
+            // Side edge stripes
+            for (const s of [-1, 1]) {
+                const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.9, lenM - 16), stripeMat);
+                edge.rotation.x = -Math.PI / 2;
+                edge.position.set(s * (widthM * 0.47), 0.04, 0);
+                rwyGroup.add(edge);
+            }
+
+            // Dashed centerline planks
+            const dashGeo = new THREE.PlaneGeometry(0.95, 34);
+            dashGeo.rotateX(-Math.PI / 2);
+            for (let z = -lenM * 0.45; z <= lenM * 0.45; z += 64) {
+                const dash = new THREE.Mesh(dashGeo, stripeMat);
+                dash.position.set(0, 0.05, z);
+                rwyGroup.add(dash);
+            }
+
+            // Threshold "piano keys" at both ends
+            const keyGeo = new THREE.PlaneGeometry(1.7, 28);
+            keyGeo.rotateX(-Math.PI / 2);
+            for (const endSign of [-1, 1]) {
+                for (let x = -widthM * 0.38; x <= widthM * 0.38; x += 3.8) {
+                    if (Math.abs(x) < 2.2) continue;
+                    const pk = new THREE.Mesh(keyGeo, stripeMat);
+                    pk.position.set(x, 0.06, endSign * (lenM * 0.5 - 24));
+                    rwyGroup.add(pk);
+                }
+            }
+
+            // Runway edge lights
+            for (let z = -lenM * 0.48; z <= lenM * 0.48; z += 95) {
+                for (const s of [-1, 1]) {
+                    const el = makeGroundLight(0xfff1d0, 4.2);
+                    el.position.set(s * (widthM * 0.5 + 1.2), 0.7, z);
+                    rwyGroup.add(el);
+                }
+            }
+
+            this.spotterRunwayGroup.add(rwyGroup);
+
+            const dA = Math.hypot(a.x, a.z);
+            const dB = Math.hypot(b.x, b.z);
+            if (dA < nearestDist) {
+                nearestDist = dA;
+                nearestThresh = { thresh: a, opp: b, widthM };
+            }
+            if (dB < nearestDist) {
+                nearestDist = dB;
+                nearestThresh = { thresh: b, opp: a, widthM };
+            }
+        }
+
+        // Build 3D ALS Approach Lighting Pier + Sequenced Flashing "Rabbit" + 4-box PAPI for the active threshold
+        if (nearestThresh && nearestDist < 4200) {
+            const { thresh, opp, widthM } = nearestThresh;
+            const rwyVecX = opp.x - thresh.x;
+            const rwyVecZ = opp.z - thresh.z;
+            const rwyLen = Math.hypot(rwyVecX, rwyVecZ) || 1;
+            // Unit vector pointing uprange (from threshold back toward approaching aircraft / spotter)
+            const upX = -rwyVecX / rwyLen;
+            const upZ = -rwyVecZ / rwyLen;
+            const rightX = -upZ;
+            const rightZ = upX;
+
+            // Green threshold bar
+            for (let lat = -widthM * 0.46; lat <= widthM * 0.46; lat += 4.5) {
+                const gl = makeGroundLight(0x22ff88, 5.2);
+                gl.position.set(thresh.x + rightX * lat, 0.8, thresh.z + rightZ * lat);
+                this.spotterRunwayGroup.add(gl);
+            }
+
+            // 4-light PAPI box (2 white, 2 red) 300m downrange on left side of touchdown zone
+            for (let p = 0; p < 4; p++) {
+                const papi = makeGroundLight(p < 2 ? 0xffffff : 0xff2832, 6.5);
+                const lat = -widthM * 0.65 - p * 4.2;
+                papi.position.set(
+                    thresh.x - upX * 290 + rightX * lat,
+                    1.1,
+                    thresh.z - upZ * 290 + rightZ * lat
+                );
+                this.spotterRunwayGroup.add(papi);
+            }
+
+            // ALS approach crossbars + sequenced strobe "rabbit" stations from 820m uprange -> threshold
+            const stations = 14;
+            for (let i = stations; i >= 1; i--) {
+                const distM = i * 58;
+                const cx = thresh.x + upX * distM;
+                const cz = thresh.z + upZ * distM;
+                const barCount = (i === 5 || i === 10) ? 5 : 2;
+                for (let bIdx = -barCount; bIdx <= barCount; bIdx++) {
+                    const steady = makeGroundLight(i <= 3 ? 0xff3b30 : 0xffeed2, 3.6);
+                    steady.position.set(cx + rightX * (bIdx * 2.2), 1.0, cz + rightZ * (bIdx * 2.2));
+                    steady.material.opacity = 0.72;
+                    this.spotterRunwayGroup.add(steady);
+                }
+
+                const flasher = makeGroundLight(0xffffff, 11.0);
+                flasher.position.set(cx, 1.35, cz);
+                flasher.material.opacity = 0.0;
+                this.spotterRunwayGroup.add(flasher);
+                this._alsRabbitSprites.push({ sprite: flasher, order: stations - i, total: stations });
+            }
+        }
+    }
+
+    _animateSpotter3D(nowMs, dt) {
+        const cfg = this.projectorCfg;
+        const astronomy = this.latestSky?.astronomy;
+        const weather = this.latestSky?.weather;
+        const obsElevFt = this.latestSky?.observer?.elev_ft || 0;
+        const brightness = cfg.brightness ?? 1.0;
+        const sunElev = astronomy?.sun_elevation_deg ?? 18.0;
+        const nightIntensity = THREE.MathUtils.clamp((-sunElev + 10.0) / 22.0, 0.0, 1.0);
+
+        this.glCanvas.style.visibility = 'visible';
+        this.craftCanvas.style.visibility = 'hidden';
+        this.vignetteEl.style.background = 'none';
+        this.spotterWorldGroup.visible = true;
+
+        // Atmospheric sky dome + 3D stars
+        this.skyDome.update(this._elapsed, astronomy, weather, { ...cfg, sky_mode: 'full_sky' });
+        this.skyDome.stars.visible = nightIntensity > 0.05;
+
+        this._syncSpotterRunways(this.latestSky?.airport, this.latestSky?.observer);
+
+        // Animate sequenced ALS "rabbit" strobe wave pulsing toward threshold twice per second
+        if (this._alsRabbitSprites.length) {
+            const cycle = (this._elapsed * 1.9) % 1.35;
+            for (const item of this._alsRabbitSprites) {
+                const pos = item.order / Math.max(1, item.total);
+                const d = Math.abs(cycle - pos * 0.82);
+                const flash = d < 0.075 ? Math.cos((d / 0.075) * Math.PI * 0.5) : 0.0;
+                item.sprite.material.opacity = flash * (0.55 + 0.45 * nightIntensity);
+            }
+        }
+
+        const nowSec = nowMs * 0.001;
+        const renderSec = nowSec - RENDER_DELAY_SEC;
+        const activeHexes = new Set();
+        const worldTargets = [];
+
+        for (const [hex, tr] of this.tracks.entries()) {
+            let stale = nowSec - tr.lastSeenSec;
+            if (this._sourceDownAtSec !== null) {
+                stale = Math.max(0, stale - (nowSec - this._sourceDownAtSec));
+            }
+            if (stale > STALE_SEC) {
+                this.tracks.delete(hex);
+                this._removeCraftNode(hex);
+                if (this.selectedHex === hex) this.selectedHex = null;
+                if (this._spotterTargetHex === hex) this._spotterTargetHex = null;
+                continue;
+            }
+
+            const sample = this._sampleTrack(tr, renderSec);
+            if (!sample) continue;
+            const rangeMi = Math.hypot(sample.eastM, sample.northM) / MI_TO_M;
+            if (rangeMi > Math.max(12, cfg.max_range_miles || 10)) continue;
+
+            activeHexes.add(hex);
+            const wEntry = this._ensureWorldCraftNode(tr);
+            const aglM = Math.max(2.2, sample.upM);
+            const aglFt = Math.max(10, aglM / 0.3048);
+
+            // Place 3D 1:1 meter aircraft in local ENU world (+X East, +Y Up, -Z North)
+            wEntry.model.root.visible = true;
+            wEntry.model.root.position.set(sample.eastM, aglM, -sample.northM);
+
+            const rawHdg = sample.trackDeg ?? tr.data.heading ?? 0;
+            if (tr.worldHdgDeg == null) {
+                tr.worldHdgDeg = rawHdg;
+            } else {
+                const diff = ((rawHdg - tr.worldHdgDeg + 540) % 360) - 180;
+                const step = diff * Math.min(1, dt * 4.5);
+                tr.worldHdgDeg = (tr.worldHdgDeg + step + 360) % 360;
+                const turnRateDps = step / Math.max(0.005, dt);
+                const targetBank = THREE.MathUtils.clamp(turnRateDps * 0.018, -0.45, 0.45);
+                tr.bankRad = (tr.bankRad || 0) + (targetBank - (tr.bankRad || 0)) * Math.min(1, dt * 3.0);
+            }
+
+            // Realistic nose-up approach deck angle (+2.8° on 3° ILS glideslope, flaring to +5° near touchdown)
+            const vr = tr.data.vert_rate || 0;
+            let targetPitch = THREE.MathUtils.clamp((vr / 2500) * 0.11, -0.09, 0.12);
+            if (aglFt < 3200 && vr <= -80) {
+                targetPitch = aglFt < 130 ? 0.085 : 0.050; // +4.8° flare / +2.9° approach pitch
+            }
+            tr.pitchRad = (tr.pitchRad || 0) + (targetPitch - (tr.pitchRad || 0)) * Math.min(1, dt * 2.8);
+
+            wEntry.model.root.rotation.set(
+                tr.pitchRad,
+                -tr.worldHdgDeg * DEG_TO_RAD,
+                -(tr.bankRad || 0),
+                'YXZ'
+            );
+
+            wEntry.model.updateEffects(dt, this._elapsed, sample.altFt || (obsElevFt + aglFt), nightIntensity, 1.0, aglFt, true);
+
+            // Compute closing rate toward spotter (m/s; >0 means approaching us!)
+            const horizM = Math.hypot(sample.eastM, sample.northM);
+            const hdgRad = tr.worldHdgDeg * DEG_TO_RAD;
+            const vx = Math.sin(hdgRad) * ((tr.data.speed || 150) * KNOTS_TO_MPS);
+            const vz = Math.cos(hdgRad) * ((tr.data.speed || 150) * KNOTS_TO_MPS); // north m/s
+            const closingMps = horizM > 5
+                ? -(sample.eastM * vx + sample.northM * vz) / horizM
+                : (tr.data.speed || 140) * KNOTS_TO_MPS;
+            const slantM = Math.hypot(horizM, aglM - 2.4);
+
+            worldTargets.push({
+                hex,
+                tr,
+                sample,
+                aglM,
+                aglFt,
+                horizM,
+                slantM,
+                rangeMi,
+                closingMps,
+                span: wEntry.model.span || 35.8,
+                pos3: wEntry.model.root.position.clone(),
+            });
+        }
+
+        for (const [hex, wEntry] of this.worldCraftNodes.entries()) {
+            if (!activeHexes.has(hex)) {
+                wEntry.model.root.visible = false;
+            }
+        }
+
+        // Choose best target for Auto-Tracking PTZ Spotter Camera
+        let locked = null;
+        if (this.selectedHex) {
+            locked = worldTargets.find((t) => t.hex === this.selectedHex) || null;
+        }
+        if (!locked && cfg.spotter_auto_track !== false && worldTargets.length) {
+            const scoreTarget = (t) => {
+                // Highest priority: low-altitude aircraft approaching or passing directly overhead (< 4,500 ft AGL)
+                let s = 12000 / Math.max(180, t.slantM);
+                if (t.aglFt < 4500) s *= 2.4;
+                if (t.closingMps > 20) {
+                    s *= 2.1; // Approaching us on final!
+                } else if (t.horizM > 1250 && t.closingMps < -25) {
+                    s *= 0.18; // Already landed / rolled >0.8 mi past us -> release lock to next arrival!
+                }
+                if (t.hex === this._spotterTargetHex) s *= 1.35; // Hysteresis against chatter
+                return s;
+            };
+            const ranked = [...worldTargets].sort((a, b) => scoreTarget(b) - scoreTarget(a));
+            locked = ranked[0];
+            this._spotterTargetHex = locked ? locked.hex : null;
+        }
+
+        // Update 3D perspective camera pose & telephoto zoom ladder
+        const camOrigin = new THREE.Vector3(0, 2.4, 0);
+        this.camera.position.copy(camOrigin);
+
+        let desiredDir;
+        let desiredFov = 46;
+
+        if (this._spotterManualOverride) {
+            const azR = this._spotterManualAz * DEG_TO_RAD;
+            const elR = this._spotterManualEl * DEG_TO_RAD;
+            desiredDir = new THREE.Vector3(
+                Math.sin(azR) * Math.cos(elR),
+                Math.sin(elR),
+                -Math.cos(azR) * Math.cos(elR)
+            ).normalize();
+            desiredFov = this._spotterManualFov ?? 46;
+        } else if (locked) {
+            desiredDir = locked.pos3.clone().sub(camOrigin).normalize();
+            if (this._spotterManualFov != null) {
+                desiredFov = this._spotterManualFov;
+            } else if (cfg.spotter_zoom !== false) {
+                // Frame the wingspan naturally: ~14° telephoto at 3 mi out, opening smoothly to 64° overhead
+                const framedSpanM = Math.max(26, locked.span * 3.1);
+                const calcFov = 2 * Math.atan(framedSpanM / Math.max(70, locked.slantM)) * (180 / Math.PI);
+                desiredFov = THREE.MathUtils.clamp(calcFov, 13.5, 64.0);
+            }
+        } else {
+            const homeAz = (cfg.spotter_bearing_deg ?? 100) * DEG_TO_RAD;
+            const homeEl = 6.5 * DEG_TO_RAD;
+            desiredDir = new THREE.Vector3(
+                Math.sin(homeAz) * Math.cos(homeEl),
+                Math.sin(homeEl),
+                -Math.cos(homeAz) * Math.cos(homeEl)
+            ).normalize();
+            desiredFov = this._spotterManualFov ?? 46;
+        }
+
+        const slewRate = this._spotterManualOverride ? 18.0 : 4.6;
+        this._spotterLookDir.lerp(desiredDir, 1 - Math.exp(-dt * slewRate)).normalize();
+        this._spotterFov += (desiredFov - this._spotterFov) * (1 - Math.exp(-dt * 3.2));
+
+        if (Math.abs(this.camera.fov - this._spotterFov) > 0.02 || Math.abs(this.camera.aspect - this.w / Math.max(1, this.h)) > 0.001) {
+            this.camera.fov = this._spotterFov;
+            this.camera.aspect = this.w / Math.max(1, this.h);
+            this.camera.updateProjectionMatrix();
+        }
+
+        // Prevent exact-zenith up-vector singularity when plane passes 89.9° directly overhead
+        if (Math.abs(this._spotterLookDir.y) > 0.994) {
+            this.camera.up.set(0, 0.25, -1).normalize();
+        } else {
+            this.camera.up.set(0, 1, 0);
+        }
+        this.camera.lookAt(
+            camOrigin.x + this._spotterLookDir.x * 500,
+            camOrigin.y + this._spotterLookDir.y * 500,
+            camOrigin.z + this._spotterLookDir.z * 500
+        );
+
+        this.renderer.render(this.scene, this.camera);
+
+        // Draw crisp 2D Viewfinder HUD, Reticle Lock-Brackets, Next-Up Strip & Circular Radar Inset
+        this._drawSpotterHud(this.ctx, worldTargets, locked, cfg, brightness);
+    }
+
+    _drawSpotterHud(ctx, worldTargets, locked, cfg, brightness) {
+        ctx.clearRect(0, 0, this.w, this.h);
+        this.camera.updateMatrixWorld();
+
+        const pickables = [];
+        let lockedScreen = null;
+
+        for (const t of worldTargets) {
+            const ndc = t.pos3.clone().project(this.camera);
+            if (ndc.z > 1.0 || ndc.z < -1.0) continue;
+            const sx = (ndc.x * 0.5 + 0.5) * this.w;
+            const sy = (-ndc.y * 0.5 + 0.5) * this.h;
+            if (sx < -80 || sx > this.w + 80 || sy < -80 || sy > this.h + 80) continue;
+
+            pickables.push({ hex: t.hex, x: sx, y: sy });
+
+            // Approx apparent pixel radius for reticle bracket sizing
+            const halfFovRad = (this.camera.fov * 0.5) * DEG_TO_RAD;
+            const pxPerRad = (this.h * 0.5) / Math.max(0.08, Math.tan(halfFovRad));
+            const apparentPx = Math.max(22, Math.min(this.w * 0.36, ((t.span * 0.65) / Math.max(40, t.slantM)) * pxPerRad));
+
+            if (locked && t.hex === locked.hex) {
+                lockedScreen = { x: sx, y: sy, r: apparentPx };
+            } else if (cfg.labels !== 'off') {
+                // Subtle callsign tag on background traffic in field of view
+                ctx.save();
+                ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+                ctx.fillStyle = `rgba(210, 224, 245, ${0.72 * brightness})`;
+                ctx.shadowColor = 'rgba(0,0,0,0.85)';
+                ctx.shadowBlur = 4;
+                const tag = `${t.tr.data.callsign || t.hex} · ${Math.round(t.aglFt).toLocaleString()} ft`;
+                ctx.fillText(tag, sx + apparentPx + 8, sy + 3);
+                ctx.restore();
+            }
+        }
+        this.lastPickables = pickables;
+
+        if (cfg.labels === 'off') return;
+
+        // 1. Flight-Deck Noir Viewfinder Corner Lock-Brackets around locked aircraft (matches Skylight Tv.tsx)
+        if (lockedScreen) {
+            const { x, y, r } = lockedScreen;
+            const bw = Math.max(54, r * 2.15);
+            const bh = Math.max(38, r * 1.38);
+            const x0 = x - bw * 0.5;
+            const y0 = y - bh * 0.5;
+            const cl = Math.min(18, bw * 0.25);
+
+            ctx.save();
+            ctx.strokeStyle = `rgba(232, 244, 255, ${0.68 * brightness})`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0 + cl); ctx.lineTo(x0, y0); ctx.lineTo(x0 + cl, y0);
+            ctx.moveTo(x0 + bw - cl, y0); ctx.lineTo(x0 + bw, y0); ctx.lineTo(x0 + bw, y0 + cl);
+            ctx.moveTo(x0 + bw, y0 + bh - cl); ctx.lineTo(x0 + bw, y0 + bh); ctx.lineTo(x0 + bw - cl, y0 + bh);
+            ctx.moveTo(x0 + cl, y0 + bh); ctx.lineTo(x0, y0 + bh); ctx.lineTo(x0, y0 + bh - cl);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // 2. Bottom-left Spotter Telemetry & "NEXT UP" Arrival Card
+        const locName = this.latestSky?.observer?.name || 'Runway Threshold';
+        const zoomMul = (52 / Math.max(10, this._spotterFov)).toFixed(1);
+        const modeBadge = this._spotterManualOverride ? 'FREE-LOOK (SPACE TO AUTO-LOCK)' : 'AUTO-LOCK PURSUIT';
+
+        // Find Next Up inbound aircraft (other than current locked)
+        const nextInbound = worldTargets
+            .filter((t) => (!locked || t.hex !== locked.hex) && t.closingMps > 22 && t.aglFt < 6500)
+            .sort((a, b) => (a.horizM / a.closingMps) - (b.horizM / b.closingMps))[0];
+
+        const padX = 24;
+        const cardY = this.h - (nextInbound ? 156 : 126);
+        const cardW = Math.min(460, this.w - 48);
+        const cardH = nextInbound ? 132 : 104;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(8, 13, 23, 0.72)';
+        ctx.strokeStyle = 'rgba(148, 185, 235, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(padX, cardY, cardW, cardH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText(`RUNWAY SPOTTER · ${locName.toUpperCase()}`, padX + 14, cardY + 20);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = this._spotterManualOverride ? '#fbbf24' : '#4ade80';
+        ctx.fillText(`${modeBadge} · ${zoomMul}×`, padX + cardW - 14, cardY + 20);
+        ctx.textAlign = 'left';
+
+        if (locked) {
+            const ac = locked.tr.data;
+            const cs = ac.callsign || locked.hex;
+            const airline = inferAirlineName(cs, ac.airline);
+            const typeStr = formatAircraftType(ac.aircraft_type) || ac.aircraft_type || 'Jet';
+
+            ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillText(cs, padX + 14, cardY + 48);
+
+            const csW = ctx.measureText(cs).width;
+            ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillText([airline, typeStr].filter(Boolean).join(' · '), padX + 24 + csW, cardY + 47);
+
+            const vrate = ac.vert_rate || 0;
+            const vrStr = Math.abs(vrate) >= 80 ? `${vrate > 0 ? '+' : ''}${Math.round(vrate)} fpm` : 'level';
+            const gearStr = locked.aglFt < 2600 ? ' · GEAR DOWN' : '';
+            const slantMi = (locked.slantM / MI_TO_M).toFixed(2);
+
+            ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillStyle = '#93c5fd';
+            ctx.fillText(
+                `${Math.round(locked.aglFt).toLocaleString()} ft AGL · ${Math.round(ac.speed || 0)} kt · ${vrStr} · ${slantMi} mi${gearStr}`,
+                padX + 14,
+                cardY + 70
+            );
+
+            const routeStr = (ac.origin_iata && ac.dest_iata)
+                ? `${ac.origin_name || ac.origin_iata} (${ac.origin_iata}) → ${ac.dest_name || ac.dest_iata} (${ac.dest_iata})`
+                : 'Drag to pan · Scroll to zoom · Key S returns to ceiling view';
+            ctx.font = '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText(routeStr, padX + 14, cardY + 90);
+        } else {
+            ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillText('Scanning 3° ILS Approach Corridor…', padX + 14, cardY + 52);
+            ctx.font = '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('Waiting for next inbound arrival · Drag to look around · Key S exits Spotter', padX + 14, cardY + 76);
+        }
+
+        if (nextInbound) {
+            const etaSec = Math.max(1, Math.round(nextInbound.horizM / Math.max(25, nextInbound.closingMps)));
+            const etaStr = `${Math.floor(etaSec / 60)}:${String(etaSec % 60).padStart(2, '0')}`;
+            const nAc = nextInbound.tr.data;
+            const nType = formatAircraftType(nAc.aircraft_type) || nAc.aircraft_type || '';
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+            ctx.beginPath();
+            ctx.moveTo(padX + 14, cardY + 102);
+            ctx.lineTo(padX + cardW - 14, cardY + 102);
+            ctx.stroke();
+
+            ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText(
+                `NEXT UP · ${nAc.callsign || nextInbound.hex}${nType ? ' · ' + nType : ''} · overhead in ${etaStr}`,
+                padX + 14,
+                cardY + 120
+            );
+        }
+        ctx.restore();
+
+        // 3. Bottom-right Circular Approach Radar Inset (with runway lines & live camera FOV wedge)
+        if (this.w >= 640) {
+            const rad = 64;
+            const rcx = this.w - rad - 24;
+            const rcy = this.h - rad - 24;
+            const radarRangeM = 6.0 * MI_TO_M;
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(8, 13, 23, 0.74)';
+            ctx.strokeStyle = 'rgba(148, 185, 235, 0.28)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(rcx, rcy, rad, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(rcx, rcy, rad * 0.5, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+            ctx.setLineDash([2, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Camera FOV wedge on radar (North = up)
+            const camAzRad = Math.atan2(this._spotterLookDir.x, -this._spotterLookDir.z);
+            const halfFov = ((this._spotterFov * 0.5) * this.w / Math.max(1, this.h)) * DEG_TO_RAD;
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+            ctx.beginPath();
+            ctx.moveTo(rcx, rcy);
+            ctx.arc(rcx, rcy, rad - 2, camAzRad - Math.PI / 2 - halfFov, camAzRad - Math.PI / 2 + halfFov);
+            ctx.closePath();
+            ctx.fill();
+
+            // Runways on radar
+            const ap = this.latestSky?.airport;
+            const obs = this.latestSky?.observer;
+            if (ap && obs && Array.isArray(ap.runways)) {
+                const cosL = Math.cos(obs.lat * DEG_TO_RAD);
+                ctx.strokeStyle = 'rgba(180, 205, 240, 0.55)';
+                ctx.lineWidth = 2;
+                for (const r of ap.runways) {
+                    const ax = ((r.le[1] - obs.lon) * cosL * 111320 / radarRangeM) * rad;
+                    const ay = -((r.le[0] - obs.lat) * 110540 / radarRangeM) * rad;
+                    const bx = ((r.he[1] - obs.lon) * cosL * 111320 / radarRangeM) * rad;
+                    const by = -((r.he[0] - obs.lat) * 110540 / radarRangeM) * rad;
+                    ctx.beginPath();
+                    ctx.moveTo(rcx + ax, rcy + ay);
+                    ctx.lineTo(rcx + bx, rcy + by);
+                    ctx.stroke();
+                }
+            }
+
+            // Aircraft dots on radar
+            for (const t of worldTargets) {
+                const px = (t.sample.eastM / radarRangeM) * rad;
+                const py = -(t.sample.northM / radarRangeM) * rad;
+                if (Math.hypot(px, py) > rad - 4) continue;
+                const isLock = locked && t.hex === locked.hex;
+                ctx.fillStyle = isLock ? '#38bdf8' : '#fbbf24';
+                ctx.beginPath();
+                ctx.arc(rcx + px, rcy + py, isLock ? 3.6 : 2.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Spotter center dot
+            ctx.fillStyle = '#4ade80';
+            ctx.beginPath();
+            ctx.arc(rcx, rcy, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
     }
 }
 

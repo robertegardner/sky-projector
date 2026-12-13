@@ -129,9 +129,11 @@
 
     <div class="bar-group">
       <span class="label-muted">Right Pane:</span>
+      <button class="cta" onclick="autoRunwaySpotter()" style="background:#38bdf8; border-color:#7dd3fc; color:#02131f;">🛬 Auto-Set Runway Spotter</button>
       <button onclick="patchRight({visual_style:'photoreal', sky_mode:'true_black', projection_mode:'map'})">3D Airframes on Black</button>
       <button onclick="patchRight({visual_style:'photoreal', sky_mode:'full_sky', projection_mode:'map'})">3D + Sky Clouds</button>
       <button class="cta" onclick="applySkylightToMain()">Use Skylight Preset on Main /</button>
+      <a class="btn" href="/spotter">Fullscreen 3D Spotter</a>
       <a class="btn" href="/skylight">Fullscreen Skylight</a>
       <a class="btn" href="/skylight/control">Skylight Control</a>
       <a class="btn" href="/control">3D Control</a>
@@ -193,6 +195,19 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projector: projPatch }),
       });
+    };
+
+    window.autoRunwaySpotter = async () => {
+      const res = await fetch('/api/spotter-preset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ airport: 'auto', target: 'both', demo_if_empty: true }),
+      });
+      const data = await res.json();
+      if (data.ok && data.sky) {
+        engine.setSettings({ radiusMiles: 2.5, projectionMode: 'sky', glyphSizePx: 30, rangeRings: false, showAirport: true });
+        onSnap(data.sky);
+      }
     };
 
     window.applySkylightToMain = async () => {

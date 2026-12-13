@@ -189,7 +189,75 @@ function buildSculptedFuselage(length, radius, material, wingMat = null) {
         fairing.position.set(0, -radius * 0.56, -length * 0.01);
         group.add(fairing);
     }
+
+    // Flight-deck cockpit windshield wrap on upper-forward nose (visible in 3D Runway Spotter perspective)
+    if (length >= 18) {
+        const glassMat = new THREE.MeshStandardMaterial({
+            color: 0x091322,
+            metalness: 0.88,
+            roughness: 0.14,
+        });
+        const visorGeo = new THREE.CylinderGeometry(radius * 0.71, radius * 0.85, radius * 0.52, 16, 1, false, -Math.PI * 0.36, Math.PI * 0.72);
+        visorGeo.rotateY(Math.PI);
+        visorGeo.rotateX(-0.22);
+        const visor = new THREE.Mesh(visorGeo, glassMat);
+        visor.position.set(0, radius * 0.34, -half + length * 0.088);
+        group.add(visor);
+    }
     return group;
+}
+
+/**
+ * Build retractable 3D nose + main landing gear assembly (auto-deployed on final approach < 2,600 ft AGL).
+ */
+function buildLandingGear(length, radius, span, wingZ, isWide = false) {
+    const gear = new THREE.Group();
+    const strutMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ee, metalness: 0.82, roughness: 0.25 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x161a22, metalness: 0.12, roughness: 0.85 });
+
+    const strutLen = radius * 1.18;
+    const wheelR = Math.max(0.32, radius * 0.29);
+    const wheelW = Math.max(0.16, wheelR * 0.48);
+    const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 14);
+    wheelGeo.rotateZ(Math.PI / 2);
+
+    // Nose gear strut + twin nose wheels
+    const noseZ = -length * 0.37;
+    const noseStrut = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.07, radius * 0.06, strutLen, 8), strutMat);
+    noseStrut.position.set(0, -radius * 0.85 - strutLen * 0.42, noseZ);
+    gear.add(noseStrut);
+
+    const noseY = -radius * 0.85 - strutLen * 0.86;
+    for (const s of [-1, 1]) {
+        const nw = new THREE.Mesh(wheelGeo, tireMat);
+        nw.scale.setScalar(0.76);
+        nw.position.set(s * wheelW * 0.72, noseY, noseZ);
+        gear.add(nw);
+    }
+
+    // Left & right main gear struts + twin/quad bogie wheels
+    const mainX = Math.max(radius * 1.45, span * 0.115);
+    const mainZ = wingZ + radius * 0.65;
+    const mainStrutLen = strutLen * 1.06;
+    const mainY = -radius * 0.72 - mainStrutLen * 0.88;
+    const axleZOffsets = isWide ? [-wheelR * 1.15, wheelR * 1.15] : [0];
+
+    for (const side of [-1, 1]) {
+        const ms = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.09, radius * 0.08, mainStrutLen, 8), strutMat);
+        ms.position.set(side * mainX, -radius * 0.72 - mainStrutLen * 0.44, mainZ);
+        gear.add(ms);
+
+        for (const dz of axleZOffsets) {
+            for (const wSide of [-1, 1]) {
+                const mw = new THREE.Mesh(wheelGeo, tireMat);
+                mw.position.set(side * mainX + wSide * wheelW * 0.88, mainY, mainZ + dz);
+                gear.add(mw);
+            }
+        }
+    }
+
+    gear.visible = false;
+    return { gear, noseLightPos: new THREE.Vector3(0, noseY + wheelR * 0.9, noseZ - 0.25) };
 }
 
 /**
@@ -569,12 +637,41 @@ export function createAircraftModel(ac, lockedFamily = null) {
     root.add(stbdStrobe);
 
     const landingLights = [];
+    const approachCones = [];
+    let gearAssembly = null;
     if (family !== 'glider' && family !== 'heli') {
+        const isWide = family === 'widebody' || family === 'heavy4';
+        gearAssembly = buildLandingGear(length, radius, span, wingZ, isWide);
+        root.add(gearAssembly.gear);
+
+        const noseSpot = makeLightSprite(0xfff8e2, lightScale * 2.45);
+        noseSpot.position.copy(gearAssembly.noseLightPos);
+        gearAssembly.gear.add(noseSpot);
+        landingLights.push(noseSpot);
+
+        const coneGeo = new THREE.ConeGeometry(radius * 1.8, length * 0.95, 16, 1, true);
+        coneGeo.translate(0, -length * 0.475, 0);
+        coneGeo.rotateX(Math.PI / 2);
+
         for (const side of [-1, 1]) {
-            const ll = makeLightSprite(0xfff4d4, lightScale * 2.1);
-            ll.position.set(side * (radius + 1.35), -radius * 0.38, wingZ - 1.3);
+            const ll = makeLightSprite(0xfff4d4, lightScale * 2.55);
+            ll.position.set(side * (radius + 1.35), -radius * 0.38, wingZ - 1.35);
             root.add(ll);
             landingLights.push(ll);
+
+            const coneMat = new THREE.MeshBasicMaterial({
+                color: 0xfff3d1,
+                transparent: true,
+                opacity: 0.0,
+                blending: THREE.AdditiveBlending,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+            });
+            const cone = new THREE.Mesh(coneGeo, coneMat);
+            cone.position.set(side * (radius + 1.35), -radius * 0.38, wingZ - 1.45);
+            cone.rotation.x = -0.055;
+            root.add(cone);
+            approachCones.push(cone);
         }
     }
 
@@ -602,9 +699,14 @@ export function createAircraftModel(ac, lockedFamily = null) {
             landingLights,
             phaseOffset,
         },
-        updateEffects(dtSec, elapsedSec, altitudeFt, nightIntensity, alpha = 1.0) {
+        updateEffects(dtSec, elapsedSec, altitudeFt, nightIntensity, alpha = 1.0, aglFt = null, isSpotter = false) {
             for (const s of spinners) {
                 s.mesh.rotation[s.axis] += dtSec * s.speed;
+            }
+
+            const effectiveLowFt = aglFt != null ? aglFt : altitudeFt;
+            if (gearAssembly) {
+                gearAssembly.gear.visible = isSpotter && effectiveLowFt < 2600;
             }
 
             if (family === 'glider') {
@@ -618,7 +720,7 @@ export function createAircraftModel(ac, lockedFamily = null) {
             }
 
             const t = elapsedSec + phaseOffset * 3.7;
-            const vis = (0.50 + 0.65 * nightIntensity) * alpha;
+            const vis = (0.55 + 0.65 * nightIntensity) * alpha;
 
             portNav.material.opacity = 0.88 * vis;
             stbdNav.material.opacity = 0.88 * vis;
@@ -638,9 +740,19 @@ export function createAircraftModel(ac, lockedFamily = null) {
             portStrobe.material.opacity = strobeOn * 1.1 * vis;
             stbdStrobe.material.opacity = strobeOn * 1.1 * vis;
 
-            const landingAlpha = altitudeFt < 10500 ? THREE.MathUtils.clamp((10500 - altitudeFt) / 2800, 0.22, 1.0) : 0.0;
+            const landingAlpha = effectiveLowFt < 10500
+                ? THREE.MathUtils.clamp((10500 - effectiveLowFt) / 2800, 0.28, 1.0)
+                : 0.0;
+            const spotBoost = isSpotter ? 1.35 : 0.90;
             for (const ll of landingLights) {
-                ll.material.opacity = landingAlpha * 0.90 * vis;
+                ll.material.opacity = Math.min(1.0, landingAlpha * spotBoost * vis);
+            }
+            const coneOp = isSpotter && effectiveLowFt < 4500
+                ? landingAlpha * (0.045 + 0.11 * nightIntensity) * alpha
+                : 0.0;
+            for (const cone of approachCones) {
+                cone.material.opacity = coneOp;
+                cone.visible = coneOp > 0.004;
             }
         },
     };

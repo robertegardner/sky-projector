@@ -161,6 +161,18 @@ void main() {
         sky = mix(sky, cloudCol, cloudAlpha * clamp(0.35 + uCloudCover * 0.65, 0.0, 0.92));
     }
 
+    // Ground plane below mathematical horizon (visible in 3D Runway Spotter perspective view)
+    if (dir.y < 0.015) {
+        float gDepth = clamp(-dir.y * 14.0, 0.0, 1.0);
+        vec3 dayGround = mix(horizonCol * 0.62, vec3(0.11, 0.14, 0.13), gDepth);
+        vec3 sunsetGround = mix(horizonCol * 0.45, vec3(0.07, 0.06, 0.08), gDepth);
+        vec3 nightGround = mix(horizonCol * 0.55, vec3(0.009, 0.012, 0.018), gDepth);
+        vec3 groundCol = mix(nightGround, dayGround, dayW);
+        groundCol = mix(groundCol, sunsetGround, sunsetW * 0.85);
+        float groundMask = smoothstep(0.015, -0.012, dir.y);
+        sky = mix(sky, groundCol, groundMask);
+    }
+
     sky *= uBrightness;
     gl_FragColor = vec4(sky, 1.0);
 }

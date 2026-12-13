@@ -140,6 +140,27 @@ BUNDLED_AIRPORTS: list[dict[str, Any]] = [
         ],
     },
     {
+        "icao": "KSAN",
+        "name": "SAN",
+        "fullName": "San Diego International Airport",
+        "lat": 32.7336,
+        "lon": -117.1897,
+        "runways": [
+            {"leIdent": "09", "heIdent": "27", "le": [32.7372, -117.2044], "he": [32.7300, -117.1750], "widthFt": 200},
+        ],
+    },
+    {
+        "icao": "KDCA",
+        "name": "DCA",
+        "fullName": "Ronald Reagan Washington National Airport",
+        "lat": 38.8512,
+        "lon": -77.0402,
+        "runways": [
+            {"leIdent": "01", "heIdent": "19", "le": [38.8422, -77.0378], "he": [38.8628, -77.0365], "widthFt": 150},
+            {"leIdent": "15", "heIdent": "33", "le": [38.8576, -77.0439], "he": [38.8465, -77.0332], "widthFt": 150},
+        ],
+    },
+    {
         "icao": "EGLL",
         "name": "LHR",
         "fullName": "London Heathrow Airport",
@@ -172,6 +193,117 @@ def _dist_mi(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp * 0.5) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl * 0.5) ** 2
     return 3958.8 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def _angle_diff(a: float, b: float) -> float:
+    return abs(((a - b + 540.0) % 360.0) - 180.0)
+
+
+def offset_latlon(lat: float, lon: float, bearing_deg: float, distance_miles: float) -> tuple[float, float]:
+    """Move distance_miles along bearing_deg from (lat, lon) on a sphere."""
+    ang = distance_miles / 3958.8
+    brg = math.radians(bearing_deg)
+    p1 = math.radians(lat)
+    l1 = math.radians(lon)
+    p2 = math.asin(
+        max(-1.0, min(1.0, math.sin(p1) * math.cos(ang) + math.cos(p1) * math.sin(ang) * math.cos(brg)))
+    )
+    l2 = l1 + math.atan2(
+        math.sin(brg) * math.sin(ang) * math.cos(p1),
+        math.cos(ang) - math.sin(p1) * math.sin(p2),
+    )
+    return round(math.degrees(p2), 6), round(math.degrees(l2), 6)
+
+
+def compute_runway_spotter_site(
+    airport: dict[str, Any],
+    aircraft_rows: list[dict[str, Any]] | None = None,
+    offset_miles: float = 0.55,
+) -> dict[str, Any]:
+    """
+    Choose the active landing runway threshold at `airport` (by scoring live inbound ADS-B approaches,
+    falling back to prevailing high-numbered western/southern thresholds) and return a ground spotter
+    viewpoint stationed `offset_miles` directly uprange under the 3° ILS glideslope.
+    """
+    rows = aircraft_rows or []
+    candidates: list[dict[str, Any]] = []
+
+    for idx, rwy in enumerate(airport.get("runways") or []):
+        le = rwy.get("le")
+        he = rwy.get("he")
+        if not (isinstance(le, list) and isinstance(he, list) and len(le) == 2 and len(he) == 2):
+            continue
+        rwy_len_mi = _dist_mi(float(le[0]), float(le[1]), float(he[0]), float(he[1]))
+        # Consider both ends: landing at `he` (rolling toward `le`, standard prevailing US/EU west/south flow)
+        # and landing at `le` (rolling toward `he`).
+        ends = [
+            (rwy.get("heIdent") or "", float(he[0]), float(he[1]), float(le[0]), float(le[1]), 0.35),
+            (rwy.get("leIdent") or "", float(le[0]), float(le[1]), float(he[0]), float(he[1]), 0.0),
+        ]
+        for ident, t_lat, t_lon, opp_lat, opp_lon, prevailing_bonus in ends:
+            landing_course = _bearing_deg(t_lat, t_lon, opp_lat, opp_lon)
+            approach_from = (landing_course + 180.0) % 360.0
+            rwy_num = f"{round(landing_course / 10.0) or 36:02d}"
+            label_ident = ident or rwy_num
+
+            score = prevailing_bonus + min(0.4, rwy_len_mi * 0.15) - idx * 0.02
+            inbound_count = 0
+            for ac in rows:
+                alat = ac.get("lat")
+                alon = ac.get("lon")
+                if alat is None or alon is None:
+                    continue
+                alt = ac.get("altitude")
+                if alt is not None and (alt < 80 or alt > 7500):
+                    continue
+                d_mi = _dist_mi(t_lat, t_lon, float(alat), float(alon))
+                if d_mi < 0.25 or d_mi > 14.0:
+                    continue
+                brg_to_ac = _bearing_deg(t_lat, t_lon, float(alat), float(alon))
+                if _angle_diff(brg_to_ac, approach_from) > 22.0:
+                    continue
+                hdg = ac.get("heading")
+                if hdg is not None and _angle_diff(float(hdg), landing_course) > 30.0:
+                    continue
+                inbound_count += 1
+                score += 12.0 / max(0.8, d_mi)
+
+            spot_lat, spot_lon = offset_latlon(t_lat, t_lon, approach_from, offset_miles)
+            candidates.append({
+                "score": score,
+                "inbound_count": inbound_count,
+                "runway_ident": label_ident,
+                "threshold_lat": t_lat,
+                "threshold_lon": t_lon,
+                "spotter_lat": spot_lat,
+                "spotter_lon": spot_lon,
+                "landing_course_deg": round(landing_course, 1),
+                "approach_from_deg": round(approach_from, 1),
+            })
+
+    if not candidates:
+        return {
+            "airport_code": airport.get("name") or airport.get("icao") or "SFO",
+            "runway_ident": "28L",
+            "spotter_lat": float(airport.get("lat", 37.6213)),
+            "spotter_lon": float(airport.get("lon", -122.3790)),
+            "landing_course_deg": 284.0,
+            "approach_from_deg": 104.0,
+            "inbound_count": 0,
+        }
+
+    best = max(candidates, key=lambda c: c["score"])
+    best["airport_code"] = airport.get("name") or airport.get("icao") or ""
+    best["airport_icao"] = airport.get("icao") or ""
+    return best
 
 
 def find_nearest_airport(lat: float, lon: float, max_miles: float = 20.0) -> dict[str, Any] | None:
