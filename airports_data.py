@@ -1,0 +1,176 @@
+"""True-scale airport runway geometry for overhead ceiling alignment (OurAirports public-domain coordinates)."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+# Bundled major airports & home regional airport (CGI) for instant offline runway rendering
+BUNDLED_AIRPORTS: list[dict[str, Any]] = [
+    {
+        "icao": "KORD",
+        "name": "ORD",
+        "fullName": "Chicago O'Hare International Airport",
+        "lat": 41.9786,
+        "lon": -87.9048,
+        "runways": [
+            {"le": [41.9690, -87.9317], "he": [41.9690, -87.8839], "widthFt": 150},  # 10L/28R
+            {"le": [41.9657, -87.9284], "he": [41.9657, -87.8887], "widthFt": 200},  # 10C/28C
+            {"le": [41.9604, -87.9179], "he": [41.9604, -87.8904], "widthFt": 150},  # 10R/28L
+            {"le": [41.9839, -87.9238], "he": [41.9839, -87.8946], "widthFt": 150},  # 9C/27C
+            {"le": [41.9885, -87.9189], "he": [41.9885, -87.8914], "widthFt": 150},  # 9L/27R
+            {"le": [41.9790, -87.9255], "he": [41.9790, -87.8842], "widthFt": 150},  # 9R/27L
+            {"le": [41.9685, -87.9301], "he": [41.9873, -87.9061], "widthFt": 150},  # 4L/22R
+            {"le": [41.9592, -87.8995], "he": [41.9787, -87.8768], "widthFt": 150},  # 4R/22L
+        ],
+    },
+    {
+        "icao": "KSFO",
+        "name": "SFO",
+        "fullName": "San Francisco International Airport",
+        "lat": 37.6213,
+        "lon": -122.3790,
+        "runways": [
+            {"le": [37.628742, -122.393410], "he": [37.613538, -122.357160], "widthFt": 200},
+            {"le": [37.626298, -122.393124], "he": [37.611720, -122.358367], "widthFt": 200},
+            {"le": [37.607898, -122.382950], "he": [37.626476, -122.370630], "widthFt": 200},
+            {"le": [37.606333, -122.381061], "he": [37.627346, -122.367124], "widthFt": 200},
+        ],
+    },
+    {
+        "icao": "KJFK",
+        "name": "JFK",
+        "fullName": "John F. Kennedy International Airport",
+        "lat": 40.6413,
+        "lon": -73.7781,
+        "runways": [
+            {"le": [40.6220, -73.7856], "he": [40.6508, -73.7536], "widthFt": 200},  # 4R/22L
+            {"le": [40.6253, -73.7885], "he": [40.6575, -73.7540], "widthFt": 200},  # 4L/22R
+            {"le": [40.6562, -73.8167], "he": [40.6317, -73.7745], "widthFt": 200},  # 13R/31L
+            {"le": [40.6577, -73.7950], "he": [40.6391, -73.7629], "widthFt": 150},  # 13L/31R
+        ],
+    },
+    {
+        "icao": "KLAX",
+        "name": "LAX",
+        "fullName": "Los Angeles International Airport",
+        "lat": 33.9416,
+        "lon": -118.4085,
+        "runways": [
+            {"le": [33.9482, -118.4312], "he": [33.9502, -118.4018], "widthFt": 150},
+            {"le": [33.9462, -118.4354], "he": [33.9486, -118.4017], "widthFt": 150},
+            {"le": [33.9355, -118.4193], "he": [33.9383, -118.3829], "widthFt": 200},
+            {"le": [33.9335, -118.4216], "he": [33.9365, -118.3817], "widthFt": 150},
+        ],
+    },
+    {
+        "icao": "KATL",
+        "name": "ATL",
+        "fullName": "Hartsfield-Jackson Atlanta International Airport",
+        "lat": 33.6407,
+        "lon": -84.4277,
+        "runways": [
+            {"le": [33.6495, -84.4440], "he": [33.6494, -84.4143], "widthFt": 150},
+            {"le": [33.6468, -84.4502], "he": [33.6467, -84.4111], "widthFt": 150},
+            {"le": [33.6347, -84.4480], "he": [33.6346, -84.4086], "widthFt": 150},
+            {"le": [33.6318, -84.4426], "he": [33.6318, -84.4129], "widthFt": 150},
+            {"le": [33.6203, -84.4375], "he": [33.6202, -84.4079], "widthFt": 150},
+        ],
+    },
+    {
+        "icao": "KDEN",
+        "name": "DEN",
+        "fullName": "Denver International Airport",
+        "lat": 39.8561,
+        "lon": -104.6737,
+        "runways": [
+            {"le": [39.8767, -104.6961], "he": [39.8766, -104.6533], "widthFt": 150},
+            {"le": [39.8442, -104.7094], "he": [39.8442, -104.6667], "widthFt": 150},
+            {"le": [39.8955, -104.6852], "he": [39.8517, -104.6852], "widthFt": 200},
+            {"le": [39.8808, -104.6708], "he": [39.8479, -104.6708], "widthFt": 150},
+            {"le": [39.8797, -104.6508], "he": [39.8468, -104.6508], "widthFt": 150},
+            {"le": [39.8655, -104.6360], "he": [39.8326, -104.6360], "widthFt": 150},
+        ],
+    },
+    {
+        "icao": "KDFW",
+        "name": "DFW",
+        "fullName": "Dallas/Fort Worth International Airport",
+        "lat": 32.8998,
+        "lon": -97.0403,
+        "runways": [
+            {"le": [32.9154, -97.0548], "he": [32.8787, -97.0548], "widthFt": 200},
+            {"le": [32.9154, -97.0506], "he": [32.8787, -97.0506], "widthFt": 150},
+            {"le": [32.9154, -97.0298], "he": [32.8787, -97.0298], "widthFt": 200},
+            {"le": [32.9154, -97.0258], "he": [32.8787, -97.0258], "widthFt": 200},
+            {"le": [32.9052, -97.0098], "he": [32.8819, -97.0098], "widthFt": 150},
+        ],
+    },
+    {
+        "icao": "KSTL",
+        "name": "STL",
+        "fullName": "St. Louis Lambert International Airport",
+        "lat": 38.7487,
+        "lon": -90.3700,
+        "runways": [
+            {"le": [38.7586, -90.3869], "he": [38.7405, -90.3547], "widthFt": 200},
+            {"le": [38.7540, -90.3821], "he": [38.7390, -90.3554], "widthFt": 150},
+            {"le": [38.7631, -90.4025], "he": [38.7481, -90.3758], "widthFt": 150},
+        ],
+    },
+    {
+        "icao": "KCGI",
+        "name": "CGI",
+        "fullName": "Cape Girardeau Regional Airport",
+        "lat": 37.2253,
+        "lon": -89.5708,
+        "runways": [
+            {"le": [37.2329, -89.5800], "he": [37.2186, -89.5608], "widthFt": 150},  # 10/28
+            {"le": [37.2194, -89.5750], "he": [37.2302, -89.5698], "widthFt": 100},  # 2/20
+        ],
+    },
+    {
+        "icao": "EGLL",
+        "name": "LHR",
+        "fullName": "London Heathrow Airport",
+        "lat": 51.4700,
+        "lon": -0.4543,
+        "runways": [
+            {"le": [51.4775, -0.4850], "he": [51.4777, -0.4333], "widthFt": 164},
+            {"le": [51.4648, -0.4823], "he": [51.4650, -0.4341], "widthFt": 164},
+        ],
+    },
+    {
+        "icao": "RJTT",
+        "name": "HND",
+        "fullName": "Tokyo Haneda Airport",
+        "lat": 35.5494,
+        "lon": 139.7798,
+        "runways": [
+            {"le": [35.5653, 139.7689], "he": [35.5425, 139.7867], "widthFt": 197},
+            {"le": [35.5692, 139.7825], "he": [35.5439, 139.8022], "widthFt": 197},
+            {"le": [35.5453, 139.7592], "he": [35.5600, 139.7831], "widthFt": 197},
+            {"le": [35.5247, 139.7897], "he": [35.5394, 139.8136], "widthFt": 197},
+        ],
+    },
+]
+
+
+def _dist_mi(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp * 0.5) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl * 0.5) ** 2
+    return 3958.8 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def find_nearest_airport(lat: float, lon: float, max_miles: float = 20.0) -> dict[str, Any] | None:
+    """Return the nearest bundled airport within max_miles so its runways render at true scale."""
+    best: dict[str, Any] | None = None
+    best_d = max_miles
+    for ap in BUNDLED_AIRPORTS:
+        d = _dist_mi(lat, lon, ap["lat"], ap["lon"])
+        if d <= best_d:
+            best_d = d
+            best = ap
+    return best

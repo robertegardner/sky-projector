@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from airports_data import find_nearest_airport
 from astronomy import (
     apply_time_override,
     bearing_deg,
@@ -703,6 +704,7 @@ class TelemetryEngine:
         obs_elev = float(effective_obs["elev_ft"])
         max_range = float(proj["max_range_miles"])
         min_elev = float(proj["min_elevation_deg"])
+        is_dome_mode = proj.get("projection_mode") == "sky"
 
         sky_planes: list[dict[str, Any]] = []
         for ac in merged.values():
@@ -712,13 +714,15 @@ class TelemetryEngine:
                 continue
             alt = ac.get("altitude")
             alt_ft = int(alt) if alt is not None else 10000
-            if alt_ft < 200:
-                continue  # skip parked ground vehicles
+            # Keep all airborne traffic down to ~75 ft AGL (3 deg ILS short final!), skipping ground vehicles
+            if alt_ft <= 0 or (alt_ft - obs_elev) < 75:
+                continue
             dist = haversine_miles(obs_lat, obs_lon, float(lat), float(lon))
             if dist > max_range:
                 continue
             elev = elevation_deg(alt_ft, dist, obs_elev)
-            if elev < min_elev:
+            # In Flat Sky Plan ('map', Skylight's default), keep all 3° glideslope arrivals/departures!
+            if is_dome_mode and dist > 8.0 and elev < min_elev:
                 continue
             brg = bearing_deg(obs_lat, obs_lon, float(lat), float(lon))
             east_m, up_m, north_m = latlon_alt_to_enu_meters(obs_lat, obs_lon, obs_elev, float(lat), float(lon), alt_ft)
@@ -803,6 +807,7 @@ class TelemetryEngine:
             "errors": errors,
             "observer": effective_obs,
             "viewpoint": vp,
+            "airport": find_nearest_airport(obs_lat, obs_lon),
             "astronomy": solar,
             "weather": weather,
             "projector": proj,

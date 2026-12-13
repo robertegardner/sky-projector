@@ -33,6 +33,7 @@ jobs:
           node --check static/js/aircraftFactory.js
           node --check static/js/planformCraft.js
           node --check static/js/contrails.js
+          node --check static/js/verbatimSkylight.js
           node --check static/js/projectorApp.js
 
   docker:

@@ -770,6 +770,10 @@ class CeilingProjectorApp {
             this._drawSkylightWhisperRings(ctx, cfg, projOpts, brightness);
         }
 
+        if (this.latestSky?.airport && this.latestSky?.observer) {
+            this._drawAirportRunways(ctx, this.latestSky.airport, this.latestSky.observer, cfg, projOpts, brightness);
+        }
+
         this._drawAllAircraft(ctx, dt, nowMs * 0.001, cfg, projOpts, brightness, nightIntensity, astronomy, trueBlack);
     }
 
@@ -953,7 +957,7 @@ class CeilingProjectorApp {
         const maxRangeMi = cfg.max_range_miles || 25;
         const rawBoost = cfg.scale_boost ?? 1.0;
         const normBoost = rawBoost > 3.2 ? rawBoost / 6.0 : rawBoost;
-        const baseSizePx = Math.max(10, Math.min(34, 17.5 * normBoost));
+        const baseSizePx = Math.max(11, Math.min(38, 21.5 * normBoost));
         const trailWindowSec = Math.max(0, cfg.trail_seconds ?? 45);
         const residualDecay = Math.exp(-dt * 3.8);
 
@@ -1528,16 +1532,71 @@ class CeilingProjectorApp {
         ctx.restore();
     }
 
+    _drawAirportRunways(ctx, ap, obs, cfg, projOpts, brightness) {
+        const mode = cfg.projection_mode || 'map';
+        const pxPerM = projOpts.fieldRadiusPx / Math.max(1000, projOpts.maxRangeMiles * MI_TO_M);
+        let cx = 0;
+        let cy = 0;
+        let n = 0;
+
+        for (const r of ap.runways || []) {
+            const eA = (r.le[1] - obs.lon) * Math.cos(obs.lat * DEG_TO_RAD) * 111320;
+            const nA = (r.le[0] - obs.lat) * 110540;
+            const eB = (r.he[1] - obs.lon) * Math.cos(obs.lat * DEG_TO_RAD) * 111320;
+            const nB = (r.he[0] - obs.lat) * 110540;
+            const a = this._projectSamplePoint(eA, nA, 15, 0, mode, projOpts);
+            const b = this._projectSamplePoint(eB, nB, 15, 0, mode, projOpts);
+            const wpx = Math.max(2.5, (r.widthFt || 150) * 0.3048 * pxPerM * 1.4);
+
+            ctx.save();
+            ctx.lineCap = 'butt';
+            ctx.strokeStyle = `rgba(150, 180, 220, ${0.16 * brightness})`;
+            ctx.lineWidth = wpx;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(210, 226, 255, ${0.22 * brightness})`;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+            ctx.restore();
+
+            cx += (a.x + b.x) * 0.5;
+            cy += (a.y + b.y) * 0.5;
+            n++;
+        }
+
+        if (n > 0) {
+            cx /= n;
+            cy /= n;
+            ctx.save();
+            ctx.font = '300 13px Inter, system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = `rgba(150, 180, 220, ${0.48 * brightness})`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            try { ctx.letterSpacing = '4px'; } catch { /* noop */ }
+            ctx.fillText(ap.name, cx, cy);
+            try { ctx.letterSpacing = '0px'; } catch { /* noop */ }
+            ctx.restore();
+        }
+    }
+
     _drawSkylightWhisperRings(ctx, cfg, projOpts, brightness) {
         const { cx, cy, fieldRadiusPx, northOffsetDeg, mirrorX, mirrorY } = projOpts;
         ctx.save();
-        ctx.strokeStyle = `rgba(58, 66, 86, ${0.38 * brightness})`;
+        ctx.strokeStyle = `rgba(58, 66, 86, ${0.46 * brightness})`;
         ctx.lineWidth = 1.0;
         ctx.setLineDash([2, 7]);
-        const ringCount = 6;
-        for (let i = 1; i <= ringCount; i++) {
+        const rMi = projOpts.maxRangeMiles || 6;
+        const stepMi = rMi <= 10 ? 1 : (rMi <= 20 ? 2 : 5);
+        for (let m = stepMi; m <= Math.floor(rMi); m += stepMi) {
             ctx.beginPath();
-            ctx.arc(cx, cy, (fieldRadiusPx * i) / ringCount, 0, Math.PI * 2);
+            ctx.arc(cx, cy, fieldRadiusPx * (m / rMi), 0, Math.PI * 2);
             ctx.stroke();
         }
         ctx.setLineDash([]);

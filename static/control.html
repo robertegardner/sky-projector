@@ -264,6 +264,8 @@
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button onclick="applySkylightPreset()" style="background:#10b981; color:#021c13; border-color:#34d399; font-weight:700;">Apply Pure Skylight Preset (6 mi · Black)</button>
+      <a class="btn" href="/compare" target="_blank">Side-by-Side Compare</a>
       <button id="btn-cal-flight" class="warn" onclick="toggleCalibrationFlight()">Optics Test Pass (90s)</button>
       <a class="btn primary" href="/" target="_blank">Open Ceiling Projection</a>
     </div>
@@ -680,6 +682,18 @@
         const el = document.getElementById(id);
         if (el) el.classList.toggle('active', id === activeId);
       }
+    }
+
+    async function applySkylightPreset() {
+      await setProj({
+        visual_style: 'skylight',
+        sky_mode: 'true_black',
+        projection_mode: 'map',
+        labels: 'detailed',
+        max_range_miles: 6.0,
+        scale_boost: 1.0,
+        trail_seconds: 45,
+      });
     }
 
     async function setProj(patch) {

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skylight (Verbatim Canvas2D Engine)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      color: #aeb6c6;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(12, 16, 24, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      font-size: 12px;
+      z-index: 10;
+    }
+    .hud a, .hud button {
+      background: rgba(30, 41, 59, 0.85);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .hud button.active {
+      background: #38bdf8;
+      color: #03121c;
+      border-color: #38bdf8;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="skylight-canvas"></canvas>
+  <div class="hud">
+    <strong style="color:#f8fafc;">Skylight Engine</strong>
+    <span id="loc-label">—</span>
+    <button onclick="setR(4)" id="r-4">4 mi</button>
+    <button onclick="setR(6)" id="r-6" class="active">6 mi</button>
+    <button onclick="setR(12)" id="r-12">12 mi</button>
+    <button onclick="setR(25)" id="r-25">25 mi</button>
+    <a href="/compare">Split Compare</a>
+    <a href="/control">Control</a>
+  </div>
+
+  <script type="module">
+    import { VerbatimSkylightRenderer } from '/static/js/verbatimSkylight.js';
+
+    const canvas = document.getElementById('skylight-canvas');
+    const engine = new VerbatimSkylightRenderer(canvas, { radiusMiles: 6.0, glyphSizePx: 22, mirrorX: true });
+    engine.start();
+
+    window.setR = (r) => {
+      engine.setSettings({ radiusMiles: r });
+      for (const v of [4, 6, 12, 25]) {
+        document.getElementById('r-' + v)?.classList.toggle('active', v === r);
+      }
+    };
+
+    const onSnap = (snap) => {
+      engine.ingestSnapshot(snap);
+      const name = snap.observer?.name || 'Sky';
+      document.getElementById('loc-label').textContent = `${name} · ${snap.count || 0} ac`;
+    };
+
+    fetch('/api/sky').then(r => r.json()).then(onSnap).catch(() => {});
+    const openSse = () => {
+      const es = new EventSource('/events');
+      es.addEventListener('sky', (ev) => {
+        try { onSnap(JSON.parse(ev.data)); } catch {}
+      });
+      es.onerror = () => { es.close(); setTimeout(openSse, 3000); };
+    };
+    openSse();
+  </script>
+</body>
+</html>

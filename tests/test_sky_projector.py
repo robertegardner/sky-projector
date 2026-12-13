@@ -372,6 +372,10 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 self.assertIn("craft-canvas", html)
                 ctrl = urllib.request.urlopen(f"{base}/control").read().decode("utf-8")
                 self.assertIn("Sky Projector Remote Control", ctrl)
+                cmp_html = urllib.request.urlopen(f"{base}/compare").read().decode("utf-8")
+                self.assertIn("VerbatimSkylightRenderer", cmp_html)
+                sl_html = urllib.request.urlopen(f"{base}/skylight").read().decode("utf-8")
+                self.assertIn("skylight-canvas", sl_html)
                 three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()
                 self.assertGreater(len(three_js), 500_000)
 
@@ -469,6 +473,7 @@ class SkyProjectorTestSuite(unittest.TestCase):
                     vp_body = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(vp_body["ok"])
                 self.assertEqual(vp_body["sky"]["viewpoint"]["mode"], "address")
+                self.assertEqual(vp_body["sky"]["airport"]["name"], "LHR")
                 self.assertEqual(vp_body["sky"]["weather"]["cloud_cover"], 0.64)
                 baw = next(a for a in vp_body["sky"]["aircraft"] if a["callsign"] == "BAW117")
                 self.assertAlmostEqual(baw["pos_age"], 0.5, delta=0.2)

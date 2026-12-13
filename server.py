@@ -158,6 +158,12 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
         if path == "/control":
             self._send_file(STATIC_DIR / "control.html")
             return
+        if path == "/compare":
+            self._send_file(STATIC_DIR / "compare.html")
+            return
+        if path == "/skylight":
+            self._send_file(STATIC_DIR / "skylight.html")
+            return
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             self._send_file(STATIC_DIR / rel)
