@@ -98,6 +98,24 @@ class _MockMatrixHandler(BaseHTTPRequestHandler):
 
 
 class SkyProjectorTestSuite(unittest.TestCase):
+    def test_dockerfile_copies_all_root_python_modules(self):
+        root = Path(__file__).resolve().parents[1]
+        dockerfile_lines = (root / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        copied_tokens: set[str] = set()
+        for raw in dockerfile_lines:
+            line = raw.strip()
+            if line.upper().startswith("COPY "):
+                parts = [p for p in line.split()[1:] if not p.startswith("--")]
+                if len(parts) >= 2:
+                    copied_tokens.update(parts[:-1])
+
+        root_py_files = {p.name for p in root.glob("*.py")}
+        self.assertGreaterEqual(len(root_py_files), 6)
+        if "*.py" not in copied_tokens and "." not in copied_tokens:
+            missing = sorted(root_py_files - copied_tokens)
+            self.assertEqual(missing, [], f"Dockerfile COPY is missing runtime modules: {missing}")
+        self.assertIn("static", copied_tokens)
+
     def test_astronomy_and_enu_geometry(self):
         self.assertAlmostEqual(haversine_miles(37.336, -89.5353, 37.336, -89.5353), 0.0, places=3)
         self.assertAlmostEqual(bearing_deg(37.0, -89.5, 38.0, -89.5), 0.0, delta=0.5)

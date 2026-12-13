@@ -12,10 +12,13 @@ WORKDIR /app
 RUN addgroup --system sky && adduser --system --ingroup sky sky \
     && mkdir -p /data && chown -R sky:sky /data /app
 
-COPY --chown=sky:sky astronomy.py config_store.py remote_sky.py telemetry.py server.py config.example.json ./
+COPY --chown=sky:sky airports_data.py astronomy.py config_store.py remote_sky.py telemetry.py server.py config.example.json ./
 COPY --chown=sky:sky static ./static
 
 USER sky
+
+# Fail the image build immediately if any runtime module or import is missing
+RUN python3 -B -c "import server"
 
 EXPOSE 8090
 VOLUME ["/data"]
