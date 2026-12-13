@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
-USER_AGENT = "SkyProjector/1.0 (+https://github.com/robertegardner/flights)"
+USER_AGENT = "SkyProjector/1.0 (+https://github.com/robertegardner/sky-projector)"
 MI_PER_NM = 1.15078
 METERS_TO_FEET = 3.28084
 
@@ -21,9 +23,11 @@ ADSB_SOURCES = (
 )
 
 _LATLON_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$")
-_AIRLINE_CS_RE = re.compile(r"^[A-Z]{3}\d{1,4}[A-Z]?$")
-_IATA_RE = re.compile(r"^[A-Z0-9]{3}$")
-ROUTESET_URL = "https://adsb.im/api/0/routeset"
+_AIRLINE_CS_RE = re.compile(r"^[A-Z]{3}\d{1,4}[A-Z]{0,2}$")
+_IATA_RE = re.compile(r"^[A-Z0-9]{3,4}$")
+ADSBDB_CALLSIGN_URL = "https://api.adsbdb.com/v0/callsign/{}"
+# adsb.im /api documentation requires plain HTTP + >=30s batching interval
+ROUTESET_URL = "http://adsb.im/api/0/routeset"
 
 
 def _http_get_json(url: str, timeout: float = 5.0) -> Any:
@@ -97,27 +101,61 @@ def pick_route_leg(airports: list[dict[str, Any]], lat: float, lon: float, headi
     return best_leg
 
 
+def _approx_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp * 0.5) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl * 0.5) ** 2
+    return 3958.8 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
 class RouteResolver:
-    """Non-blocking batched route resolver using adsb.im /api/0/routeset (free, keyless)."""
+    """Fast dual-source route resolver:
+    1. Primary: https://api.adsbdb.com/v0/callsign/{cs} (instant HTTPS, includes airline + airport municipality/coords)
+    2. Fallback: http://adsb.im/api/0/routeset (compliant plain-HTTP batched >=32s interval for multi-leg regional flights)
+    """
 
-    KNOWN_TTL = 6 * 3600.0
-    UNKNOWN_TTL = 900.0
-    MIN_FETCH_GAP = 10.0
+    KNOWN_TTL = 8 * 3600.0
+    UNKNOWN_TTL = 1800.0
+    ERROR_RETRY_TTL = 45.0
+    MIN_ROUTESET_GAP = 32.0
 
-    def __init__(self, http_post=_http_post_json, clock=time.time):
-        self._http_post = http_post
+    def __init__(self, http_post=None, http_get=None, clock=time.time):
+        # If caller injected a custom http_post mock without http_get (unit tests), disable live adsbdb network default
+        if http_post is not None and http_get is None:
+            self._http_get = None
+        else:
+            self._http_get = http_get or _http_get_json
+        self._http_post = http_post or _http_post_json
         self._clock = clock
         self._lock = threading.Lock()
+        self._update_event = threading.Event()
         # callsign -> (expires_at, route_dict_or_None)
-        self._cache: dict[str, tuple[float, dict[str, str] | None]] = {}
+        self._cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
         self._pending: dict[str, tuple[float, float, float | None]] = {}
         self._worker_active = False
-        self._last_fetch = 0.0
+        self._last_routeset_fetch = 0.0
 
-    def enrich_sync_and_queue(self, aircraft: list[dict[str, Any]]) -> None:
-        """Apply cached routes immediately; queue uncached airline callsigns in background."""
+    @staticmethod
+    def _apply_route(ac: dict[str, Any], route: dict[str, Any]) -> None:
+        ac["origin_iata"] = ac.get("origin_iata") or route.get("origin_iata", "")
+        ac["origin_name"] = ac.get("origin_name") or route.get("origin_name", "")
+        ac["origin_lat"] = ac.get("origin_lat") if ac.get("origin_lat") is not None else route.get("origin_lat")
+        ac["origin_lon"] = ac.get("origin_lon") if ac.get("origin_lon") is not None else route.get("origin_lon")
+        ac["dest_iata"] = ac.get("dest_iata") or route.get("dest_iata", "")
+        ac["dest_name"] = ac.get("dest_name") or route.get("dest_name", "")
+        ac["dest_lat"] = ac.get("dest_lat") if ac.get("dest_lat") is not None else route.get("dest_lat")
+        ac["dest_lon"] = ac.get("dest_lon") if ac.get("dest_lon") is not None else route.get("dest_lon")
+        if route.get("airline") and not ac.get("airline"):
+            ac["airline"] = route["airline"]
+
+    def enrich_sync_and_queue(self, aircraft: list[dict[str, Any]], wait_initial_sec: float = 0.70) -> None:
+        """Apply cached routes immediately; queue uncached callsigns and briefly await initial fast adsbdb hits."""
         now = self._clock()
         newly_queued = False
+        any_cached_hit = False
+        need_enrichment: list[tuple[dict[str, Any], str]] = []
+
         with self._lock:
             for ac in aircraft:
                 if (
@@ -126,6 +164,7 @@ class RouteResolver:
                     and ac.get("dest_lat") is not None
                     and ac.get("dest_lon") is not None
                 ):
+                    any_cached_hit = True
                     continue
                 cs = str(ac.get("callsign") or "").strip().upper()
                 if not _AIRLINE_CS_RE.match(cs):
@@ -133,90 +172,177 @@ class RouteResolver:
                 cached = self._cache.get(cs)
                 if cached and now < cached[0]:
                     if cached[1]:
-                        ac["origin_iata"] = ac.get("origin_iata") or cached[1]["origin_iata"]
-                        ac["origin_name"] = ac.get("origin_name") or cached[1]["origin_name"]
-                        ac["origin_lat"] = cached[1].get("origin_lat")
-                        ac["origin_lon"] = cached[1].get("origin_lon")
-                        ac["dest_iata"] = ac.get("dest_iata") or cached[1]["dest_iata"]
-                        ac["dest_name"] = ac.get("dest_name") or cached[1]["dest_name"]
-                        ac["dest_lat"] = cached[1].get("dest_lat")
-                        ac["dest_lon"] = cached[1].get("dest_lon")
+                        self._apply_route(ac, cached[1])
+                        any_cached_hit = True
                     continue
                 lat = _num(ac.get("lat"))
                 lon = _num(ac.get("lon"))
                 if lat is not None and lon is not None:
                     self._pending[cs] = (lat, lon, _num(ac.get("heading")))
+                    need_enrichment.append((ac, cs))
                     newly_queued = True
 
-            if newly_queued and not self._worker_active:
-                self._worker_active = True
-                threading.Thread(target=self._drain_pending, daemon=True, name="route-resolver").start()
+            if newly_queued:
+                self._update_event.clear()
+                if not self._worker_active:
+                    self._worker_active = True
+                    threading.Thread(target=self._drain_pending, daemon=True, name="route-resolver").start()
 
-    def resolve_batch_now(self, planes: list[tuple[str, float, float, float | None]]) -> dict[str, dict[str, str]]:
-        """Synchronously resolve a batch of (callsign, lat, lon, heading) via adsb.im."""
+        # On first sight of uncached callsigns, wait briefly (~0.7s max) so fast parallel adsbdb HTTPS lookups
+        # populate routes on the VERY FIRST sky response without blocking steady-state polling!
+        if newly_queued and not any_cached_hit and wait_initial_sec > 0 and self._http_get is not None:
+            self._update_event.wait(timeout=wait_initial_sec)
+            now2 = self._clock()
+            with self._lock:
+                for ac, cs in need_enrichment:
+                    cached = self._cache.get(cs)
+                    if cached and now2 < cached[0] and cached[1]:
+                        self._apply_route(ac, cached[1])
+
+    def _lookup_adsbdb_one(
+        self, cs: str, la: float, lo: float, hdg: float | None
+    ) -> tuple[str, str, dict[str, Any] | None]:
+        """Return (callsign, status, route_or_None) where status is 'hit' | 'miss' | 'err'."""
+        if self._http_get is None:
+            return cs, "miss", None
+        url = ADSBDB_CALLSIGN_URL.format(urllib.parse.quote(cs, safe=""))
+        try:
+            data = self._http_get(url, 3.5)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return cs, "miss", None
+            return cs, "err", None
+        except Exception:
+            return cs, "err", None
+
+        fr = ((data or {}).get("response") or {}).get("flightroute") if isinstance(data, dict) else None
+        if not isinstance(fr, dict):
+            return cs, "miss", None
+        orig = fr.get("origin") or {}
+        dest = fr.get("destination") or {}
+        airline = (fr.get("airline") or {}).get("name") or ""
+
+        o_code = str(orig.get("iata_code") or orig.get("icao_code") or "").strip().upper()
+        d_code = str(dest.get("iata_code") or dest.get("icao_code") or "").strip().upper()
+        o_lat = _num(orig.get("latitude"))
+        o_lon = _num(orig.get("longitude"))
+        d_lat = _num(dest.get("latitude"))
+        d_lon = _num(dest.get("longitude"))
+        if not o_code or not d_code or o_lat is None or o_lon is None or d_lat is None or d_lon is None:
+            return cs, "miss", None
+
+        o_name = str(orig.get("municipality") or orig.get("name") or "").strip()[:36]
+        d_name = str(dest.get("municipality") or dest.get("name") or "").strip()[:36]
+
+        # Check if an en-route aircraft (>45 mi from both endpoints) is clearly flying the opposite return leg
+        if hdg is not None and _approx_miles(la, lo, o_lat, o_lon) > 45.0 and _approx_miles(la, lo, d_lat, d_lon) > 45.0:
+            to_dest = _bearing_deg(la, lo, d_lat, d_lon)
+            to_orig = _bearing_deg(la, lo, o_lat, o_lon)
+            if _angle_diff_deg(hdg, to_dest) > 115.0 and _angle_diff_deg(hdg, to_orig) < 55.0:
+                return cs, "miss", None
+
+        return cs, "hit", {
+            "origin_iata": o_code,
+            "origin_name": o_name,
+            "origin_lat": o_lat,
+            "origin_lon": o_lon,
+            "dest_iata": d_code,
+            "dest_name": d_name,
+            "dest_lat": d_lat,
+            "dest_lon": d_lon,
+            "airline": str(airline).strip(),
+        }
+
+    def resolve_batch_now(self, planes: list[tuple[str, float, float, float | None]]) -> dict[str, dict[str, Any]]:
+        """Synchronously resolve a batch of (callsign, lat, lon, heading) via adsbdb + compliant HTTP adsb.im."""
         if not planes:
             return {}
-        payload = {"planes": [{"callsign": cs, "lat": la, "lng": lo} for cs, la, lo, _ in planes[:50]]}
-        hdg_by_cs = {cs: (la, lo, hdg) for cs, la, lo, hdg in planes}
+        batch = planes[:30]
+        hdg_by_cs = {cs: (la, lo, hdg) for cs, la, lo, hdg in batch}
         now = self._clock()
-        resolved: dict[str, dict[str, str]] = {}
-        try:
-            data = self._http_post(ROUTESET_URL, payload, 6.0)
-            if not isinstance(data, list):
-                return {}
-            seen_cs: set[str] = set()
-            for item in data:
-                if not isinstance(item, dict):
-                    continue
-                cs = str(item.get("callsign") or "").strip().upper()
-                if cs not in hdg_by_cs:
-                    continue
-                seen_cs.add(cs)
-                la, lo, hdg = hdg_by_cs[cs]
-                leg = pick_route_leg(item.get("_airports") or [], la, lo, hdg)
-                if leg:
-                    orig, dest = leg
-                    resolved[cs] = {
-                        "origin_iata": orig["iata"],
-                        "origin_name": orig["name"],
-                        "origin_lat": orig["lat"],
-                        "origin_lon": orig["lon"],
-                        "dest_iata": dest["iata"],
-                        "dest_name": dest["name"],
-                        "dest_lat": dest["lat"],
-                        "dest_lon": dest["lon"],
-                    }
-            with self._lock:
-                for cs, _, _, _ in planes[:50]:
-                    if cs in resolved:
-                        self._cache[cs] = (now + self.KNOWN_TTL, resolved[cs])
+        resolved: dict[str, dict[str, Any]] = {}
+        needs_routeset: list[tuple[str, float, float, float | None]] = []
+        transient_err: set[str] = set()
+
+        # 1. Fast concurrent HTTPS lookups via api.adsbdb.com
+        if self._http_get is not None:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futures = [pool.submit(self._lookup_adsbdb_one, cs, la, lo, hdg) for cs, la, lo, hdg in batch]
+                for fut in futures:
+                    cs, status, route = fut.result()
+                    if status == "hit" and route is not None:
+                        resolved[cs] = route
                     else:
-                        self._cache[cs] = (now + self.UNKNOWN_TTL, None)
-        except Exception:
-            with self._lock:
-                for cs, _, _, _ in planes[:50]:
-                    self._cache[cs] = (now + 120.0, None)
+                        if status == "err":
+                            transient_err.add(cs)
+                        la, lo, hdg = hdg_by_cs[cs]
+                        needs_routeset.append((cs, la, lo, hdg))
+        else:
+            needs_routeset = list(batch)
+
+        # 2. Compliant plain-HTTP adsb.im /api/0/routeset fallback (throttled to >=32s between POSTs)
+        can_call_routeset = (
+            self._http_get is None
+            or self._last_routeset_fetch == 0.0
+            or (now - self._last_routeset_fetch) >= self.MIN_ROUTESET_GAP
+        )
+        if needs_routeset and can_call_routeset:
+            self._last_routeset_fetch = now
+            payload = {"planes": [{"callsign": cs, "lat": la, "lng": lo} for cs, la, lo, _ in needs_routeset]}
+            try:
+                data = self._http_post(ROUTESET_URL, payload, 6.0)
+                if isinstance(data, list):
+                    for item in data:
+                        if not isinstance(item, dict) or item.get("plausible") is False:
+                            continue
+                        cs = str(item.get("callsign") or "").strip().upper()
+                        if cs not in hdg_by_cs or cs in resolved:
+                            continue
+                        la, lo, hdg = hdg_by_cs[cs]
+                        leg = pick_route_leg(item.get("_airports") or [], la, lo, hdg)
+                        if leg:
+                            orig, dest = leg
+                            resolved[cs] = {
+                                "origin_iata": orig["iata"],
+                                "origin_name": orig["name"],
+                                "origin_lat": orig["lat"],
+                                "origin_lon": orig["lon"],
+                                "dest_iata": dest["iata"],
+                                "dest_name": dest["name"],
+                                "dest_lat": dest["lat"],
+                                "dest_lon": dest["lon"],
+                            }
+            except Exception:
+                for cs, _, _, _ in needs_routeset:
+                    transient_err.add(cs)
+
+        with self._lock:
+            for cs, _, _, _ in batch:
+                if cs in resolved:
+                    self._cache[cs] = (now + self.KNOWN_TTL, resolved[cs])
+                elif cs in transient_err or (cs not in resolved and not can_call_routeset):
+                    self._cache[cs] = (now + self.ERROR_RETRY_TTL, None)
+                else:
+                    self._cache[cs] = (now + self.UNKNOWN_TTL, None)
+        self._update_event.set()
         return resolved
 
     def _drain_pending(self) -> None:
         try:
             while True:
-                now = self._clock()
-                wait = self.MIN_FETCH_GAP - (now - self._last_fetch)
-                if wait > 0:
-                    time.sleep(min(wait, self.MIN_FETCH_GAP))
                 with self._lock:
                     if not self._pending:
                         self._worker_active = False
                         return
-                    batch = [(cs, la, lo, hdg) for cs, (la, lo, hdg) in list(self._pending.items())[:50]]
+                    batch = [(cs, la, lo, hdg) for cs, (la, lo, hdg) in list(self._pending.items())[:24]]
                     for cs, _, _, _ in batch:
                         self._pending.pop(cs, None)
-                    self._last_fetch = self._clock()
                 self.resolve_batch_now(batch)
+                time.sleep(0.15)
         finally:
             with self._lock:
                 self._worker_active = False
+            self._update_event.set()
 
 
 def _num(val: Any) -> float | None:

@@ -293,7 +293,7 @@ def _cross_track_miles(lat: float, lon: float, lat1: float, lon1: float, lat2: f
 
 
 def is_route_plausible(ac: dict[str, Any], obs_lat: float, obs_lon: float) -> bool:
-    """Reject wrong-leg scheduled callsign routes (ported from cpaczek/skylight routePlausible)."""
+    """Reject wrong-leg scheduled callsign routes while preserving terminal downwind/STAR approach vectors."""
     lat = ac.get("lat")
     lon = ac.get("lon")
     dlat = ac.get("dest_lat")
@@ -307,20 +307,25 @@ def is_route_plausible(ac: dict[str, Any], obs_lat: float, obs_lon: float) -> bo
     olon = ac.get("origin_lon")
     has_orig = isinstance(olat, (int, float)) and isinstance(olon, (int, float))
 
-    near_dest = haversine_miles(lat, lon, float(dlat), float(dlon)) < 85.0
-    near_orig = has_orig and haversine_miles(lat, lon, float(olat), float(olon)) < 85.0
+    dist_dest = haversine_miles(lat, lon, float(dlat), float(dlon))
+    dist_orig = haversine_miles(lat, lon, float(olat), float(olon)) if has_orig else 9999.0
+
+    # Within 40 miles of origin or destination airport, ATC SID/STAR/downwind vectors can point any heading!
+    if dist_dest < 40.0 or dist_orig < 40.0:
+        return True
+
+    near_dest = dist_dest < 90.0
+    near_orig = has_orig and dist_orig < 90.0
     if not near_dest and not near_orig and has_orig:
-        if _cross_track_miles(lat, lon, float(olat), float(olon), float(dlat), float(dlon)) > 140.0:
+        if _cross_track_miles(lat, lon, float(olat), float(olon), float(dlat), float(dlon)) > 240.0:
             return False
 
     hdg = ac.get("heading")
-    alt = ac.get("altitude") or 20000
-    if isinstance(hdg, (int, float)) and has_orig and alt < 12000:
-        if haversine_miles(lat, lon, obs_lat, obs_lon) < 30.0:
-            dest_brg = bearing_deg(lat, lon, float(dlat), float(dlon))
-            orig_brg = bearing_deg(lat, lon, float(olat), float(olon))
-            if _angle_diff_deg(float(hdg), dest_brg) > 75.0 and _angle_diff_deg(float(hdg), orig_brg) <= 75.0:
-                return False
+    if isinstance(hdg, (int, float)) and has_orig:
+        dest_brg = bearing_deg(lat, lon, float(dlat), float(dlon))
+        orig_brg = bearing_deg(lat, lon, float(olat), float(olon))
+        if _angle_diff_deg(float(hdg), dest_brg) > 105.0 and _angle_diff_deg(float(hdg), orig_brg) <= 65.0:
+            return False
 
     return True
 

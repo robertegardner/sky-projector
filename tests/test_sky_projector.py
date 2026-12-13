@@ -232,7 +232,12 @@ class SkyProjectorTestSuite(unittest.TestCase):
         )
         self.assertEqual(ej_merged["aircraft_type"], "E75L")
 
-        # Plausible vs wrong-leg scheduled callsign route check
+        # Terminal downwind approach leg 8 miles north of ORD flying 90° East (YUL -> ORD) MUST stay plausible
+        self.assertTrue(is_route_plausible({
+            "lat": 42.0916, "lon": -87.8618, "altitude": 6800, "heading": 90.0,
+            "origin_lat": 45.4706, "origin_lon": -73.7408,
+            "dest_lat": 41.9786, "dest_lon": -87.9048,
+        }, 41.9799, -87.9098))
         self.assertTrue(is_route_plausible({
             "lat": 37.36, "lon": -89.51, "altitude": 33000, "heading": 45.0,
             "origin_lat": 32.8998, "origin_lon": -97.0403,
@@ -256,23 +261,57 @@ class SkyProjectorTestSuite(unittest.TestCase):
         self.assertGreater(w["cloud_cover"], 0.8)
 
     def test_route_resolver_resolves_and_caches_routes(self):
+        def fake_get(url, timeout=3.5):
+            if "SKW5685" in url:
+                return {
+                    "response": {
+                        "flightroute": {
+                            "airline": {"name": "SkyWest Airlines"},
+                            "origin": {"iata_code": "YUL", "municipality": "Montréal", "latitude": 45.4706, "longitude": -73.7408},
+                            "destination": {"iata_code": "ORD", "municipality": "Chicago", "latitude": 41.9786, "longitude": -87.9048},
+                        }
+                    }
+                }
+            return {}
+
         def fake_post(url, body, timeout=6.0):
             return [
                 {
                     "callsign": "BAW117",
+                    "plausible": True,
                     "_airports": [
                         {"iata": "LHR", "location": "London", "lat": 51.47, "lon": -0.45},
                         {"iata": "JFK", "location": "New York", "lat": 40.64, "lon": -73.78},
                     ],
-                }
+                },
+                {
+                    "callsign": "BAD999",
+                    "plausible": False,
+                    "_airports": [
+                        {"iata": "XWA", "location": "Williston", "lat": 48.25, "lon": -103.75},
+                        {"iata": "DEN", "location": "Denver", "lat": 39.86, "lon": -104.67},
+                    ],
+                },
             ]
 
-        resolver = RouteResolver(http_post=fake_post)
-        resolved = resolver.resolve_batch_now([("BAW117", 51.48, -0.44, 270.0)])
+        resolver = RouteResolver(http_post=fake_post, http_get=fake_get)
+        # First-sight enrich_sync_and_queue resolves SKW5685 via adsbdb within the initial wait window
+        skw = [{"callsign": "SKW5685", "lat": 42.09, "lon": -87.86, "heading": 90.0}]
+        resolver.enrich_sync_and_queue(skw)
+        self.assertEqual(skw[0]["origin_iata"], "YUL")
+        self.assertEqual(skw[0]["dest_iata"], "ORD")
+        self.assertEqual(skw[0]["airline"], "SkyWest Airlines")
+
+        # Fallback to http://adsb.im/api/0/routeset when adsbdb misses, ignoring plausible=False entries
+        resolved = resolver.resolve_batch_now([
+            ("BAW117", 51.48, -0.44, 270.0),
+            ("BAD999", 42.09, -87.86, 90.0),
+        ])
         self.assertEqual(resolved["BAW117"]["origin_iata"], "LHR")
         self.assertEqual(resolved["BAW117"]["dest_iata"], "JFK")
         self.assertEqual(resolved["BAW117"]["origin_name"], "London")
         self.assertEqual(resolved["BAW117"]["dest_name"], "New York")
+        self.assertNotIn("BAD999", resolved)
 
         planes = [{"callsign": "BAW117", "lat": 51.48, "lon": -0.44, "heading": 270.0}]
         resolver.enrich_sync_and_queue(planes)

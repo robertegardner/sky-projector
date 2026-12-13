@@ -1227,9 +1227,12 @@ class CeilingProjectorApp {
             } else {
                 const sub1 = [d.aircraft_type, altStr, `${Math.round(d.speed || 0)} kt`].filter(Boolean).join('   ');
                 if (sub1) lines.push({ text: sub1 });
-                if (routeCities || routeCodes) {
-                    const distBit = d.miles_to_go > 2 ? ` · ${d.miles_to_go.toLocaleString()} mi to go` : '';
-                    lines.push({ text: (routeCities || routeCodes) + distBit, route: true });
+                if (routeCodes || routeCities) {
+                    const baseRoute = (routeCodes && routeCities)
+                        ? `${routeCodes} · ${routeCities}`
+                        : (routeCodes || routeCities);
+                    const distBit = d.miles_to_go > 2 ? ` · ${d.miles_to_go.toLocaleString()} mi` : '';
+                    lines.push({ text: baseRoute + distBit, route: true });
                 }
             }
 
