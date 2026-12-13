@@ -30,14 +30,16 @@
       will-change: transform;
     }
     #gl-canvas,
-    #sky-canvas {
+    #sky-canvas,
+    #craft-canvas {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       display: block;
     }
-    #sky-canvas {
+    #sky-canvas,
+    #craft-canvas {
       pointer-events: none;
     }
     #vignette-mask {
@@ -130,6 +132,7 @@
   <div id="stage">
     <canvas id="gl-canvas"></canvas>
     <canvas id="sky-canvas"></canvas>
+    <canvas id="craft-canvas"></canvas>
   </div>
   <div id="vignette-mask"></div>
   <div id="address-bar">

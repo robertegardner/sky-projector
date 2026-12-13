@@ -369,6 +369,7 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 html = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
                 self.assertIn("gl-canvas", html)
                 self.assertIn("sky-canvas", html)
+                self.assertIn("craft-canvas", html)
                 ctrl = urllib.request.urlopen(f"{base}/control").read().decode("utf-8")
                 self.assertIn("Sky Projector Remote Control", ctrl)
                 three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()

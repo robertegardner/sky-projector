@@ -28,6 +28,7 @@ jobs:
         run: |
           node --check static/js/skyDome.js
           node --check static/js/skyCatalog.js
+          node --check static/js/aircraftMeta.js
           node --check static/js/liveries.js
           node --check static/js/aircraftFactory.js
           node --check static/js/planformCraft.js

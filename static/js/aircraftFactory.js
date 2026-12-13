@@ -105,7 +105,7 @@ export function classifyAirframe(typeCode = '', _altitudeFt = 20000, _speedKt = 
     return 'narrowbody';
 }
 
-// Shared soft radial glow texture for nav lights, beacons, strobes & landing lights
+// Shared razor-sharp pinpoint optical glow texture for realistic distant aviation strobes & beacons
 let _glowTex = null;
 function getGlowTexture() {
     if (_glowTex) return _glowTex;
@@ -113,10 +113,11 @@ function getGlowTexture() {
     c.width = 128;
     c.height = 128;
     const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    const g = ctx.createRadialGradient(64, 64, 0.5, 64, 64, 62);
     g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-    g.addColorStop(0.18, 'rgba(255,255,255,0.85)');
-    g.addColorStop(0.45, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.09, 'rgba(255,255,255,0.92)');
+    g.addColorStop(0.24, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.06)');
     g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
@@ -161,25 +162,34 @@ function makeLightSprite(colorHex, size) {
  * Build a lathe-sculpted realistic fuselage (tapered radome nose -> cylindrical cabin -> tapered tailcone).
  * Oriented along Z: nose at -length/2, tail at +length/2.
  */
-function buildSculptedFuselage(length, radius, material) {
+function buildSculptedFuselage(length, radius, material, wingMat = null) {
+    const group = new THREE.Group();
     const half = length * 0.5;
     const pts = [
         new THREE.Vector2(0.001, -half),
-        new THREE.Vector2(radius * 0.42, -half + length * 0.03),
-        new THREE.Vector2(radius * 0.78, -half + length * 0.075),
-        new THREE.Vector2(radius * 0.96, -half + length * 0.13),
+        new THREE.Vector2(radius * 0.40, -half + length * 0.028),
+        new THREE.Vector2(radius * 0.76, -half + length * 0.070),
+        new THREE.Vector2(radius * 0.95, -half + length * 0.125),
         new THREE.Vector2(radius, -half + length * 0.18),
-        new THREE.Vector2(radius, half - length * 0.24),
-        new THREE.Vector2(radius * 0.84, half - length * 0.14),
-        new THREE.Vector2(radius * 0.48, half - length * 0.05),
+        new THREE.Vector2(radius, half - length * 0.25),
+        new THREE.Vector2(radius * 0.82, half - length * 0.14),
+        new THREE.Vector2(radius * 0.44, half - length * 0.05),
         new THREE.Vector2(0.001, half),
     ];
-    const geo = new THREE.LatheGeometry(pts, 20);
-    // LatheGeometry revolves around +Y; rotate so nose (-Y) maps to -Z (forward)
+    const geo = new THREE.LatheGeometry(pts, 24);
     geo.rotateX(Math.PI / 2);
-    // Rotate around Z by 90deg so belly UV seam aligns cleanly underneath (-Y)
     geo.rotateZ(Math.PI / 2);
-    return new THREE.Mesh(geo, material);
+    group.add(new THREE.Mesh(geo, material));
+
+    // Aerodynamic wing-to-body belly fairing blister (signature underside airliner contour)
+    if (length >= 24 && wingMat) {
+        const fairingGeo = new THREE.SphereGeometry(radius * 1.06, 16, 12);
+        fairingGeo.scale(1.14, 0.44, length / (radius * 7.2));
+        const fairing = new THREE.Mesh(fairingGeo, wingMat);
+        fairing.position.set(0, -radius * 0.56, -length * 0.01);
+        group.add(fairing);
+    }
+    return group;
 }
 
 /**
@@ -246,20 +256,33 @@ function buildSweptWings(span, rootChord, tipChord, sweepBack, thickness, wingMa
 
 function buildTurbofan(radius, length, engineMat, darkMetalMat) {
     const g = new THREE.Group();
-    const nacelleGeo = new THREE.CylinderGeometry(radius * 0.92, radius, length, 16);
+    const nacelleGeo = new THREE.CylinderGeometry(radius * 0.90, radius, length, 18);
     nacelleGeo.rotateX(Math.PI / 2);
     const nacelle = new THREE.Mesh(nacelleGeo, engineMat);
     g.add(nacelle);
 
-    // Metallic intake lip + dark fan cavity
-    const intakeGeo = new THREE.CylinderGeometry(radius * 0.84, radius * 0.84, length * 0.14, 14);
+    // Brushed aluminum intake lip ring
+    const lipMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, metalness: 0.78, roughness: 0.22 });
+    const lipGeo = new THREE.TorusGeometry(radius * 0.88, radius * 0.11, 8, 18);
+    const lip = new THREE.Mesh(lipGeo, lipMat);
+    lip.position.z = -length * 0.49;
+    g.add(lip);
+
+    // Dark fan cavity + titanium spinner cone
+    const intakeGeo = new THREE.CylinderGeometry(radius * 0.82, radius * 0.82, length * 0.14, 16);
     intakeGeo.rotateX(Math.PI / 2);
     const intake = new THREE.Mesh(intakeGeo, darkMetalMat);
-    intake.position.z = -length * 0.46;
+    intake.position.z = -length * 0.45;
     g.add(intake);
 
+    // Underwing aerodynamic pylon strut connecting nacelle back to wing
+    const pylonGeo = new THREE.BoxGeometry(radius * 0.30, radius * 0.85, length * 0.78);
+    const pylon = new THREE.Mesh(pylonGeo, engineMat);
+    pylon.position.set(0, radius * 0.62, length * 0.16);
+    g.add(pylon);
+
     // Exhaust core cone
-    const exhaustGeo = new THREE.ConeGeometry(radius * 0.56, length * 0.42, 12);
+    const exhaustGeo = new THREE.ConeGeometry(radius * 0.54, length * 0.44, 14);
     exhaustGeo.rotateX(Math.PI / 2);
     const exhaust = new THREE.Mesh(exhaustGeo, darkMetalMat);
     exhaust.position.z = length * 0.62;
@@ -312,94 +335,93 @@ function buildTailAssembly(length, radius, hSpan, vHeight, wingMat, tailMat, isT
  * Build a complete photorealistic 3D aircraft node + live aviation lighting controller.
  * Units are real meters (e.g., 38m length / 35m wingspan for a 737).
  */
-export function createAircraftModel(ac) {
-    const family = classifyAirframe(ac.aircraft_type, ac.altitude, ac.speed);
+export function createAircraftModel(ac, lockedFamily = null) {
+    const family = lockedFamily || classifyAirframe(ac.aircraft_type, ac.altitude, ac.speed, ac.category);
     const liveryKey = resolveLiveryKey(ac.callsign, ac.airline, ac.hex);
     const mats = getLiveryMaterials(liveryKey);
 
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
 
-    let length = 38;
-    let span = 35;
-    let radius = 1.95;
+    let length = 39;
+    let span = 35.8;
+    let radius = 1.92;
     let wingZ = -1.2;
-    let sweep = 7.2;
+    let sweep = 7.6;
     let engineOffsets = [];
     const spinners = [];
 
     if (family === 'widebody') {
         length = 64;
         span = 62;
-        radius = 3.1;
+        radius = 3.05;
         wingZ = -2.5;
-        sweep = 13.5;
-        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 11.2, 2.8, sweep, 0.75, mats.wingMat, mats.wingletMat, true);
+        sweep = 13.8;
+        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat, mats.wingMat));
+        const wings = buildSweptWings(span, 11.4, 2.6, sweep, 0.72, mats.wingMat, mats.wingletMat, true);
         wings.position.set(0, -radius * 0.35, wingZ);
         root.add(wings);
         root.add(buildTailAssembly(length, radius, 21.5, 11.8, mats.wingMat, mats.tailMat, false));
 
         for (const side of [-1, 1]) {
-            const eng = buildTurbofan(1.95, 6.8, mats.engineMat, mats.darkMetalMat);
-            eng.position.set(side * 10.6, -radius * 0.68, wingZ + 0.5);
+            const eng = buildTurbofan(1.92, 6.8, mats.engineMat, mats.darkMetalMat);
+            eng.position.set(side * 10.4, -radius * 0.68, wingZ + 0.3);
             root.add(eng);
-            engineOffsets.push(new THREE.Vector3(side * 10.6, -radius * 0.68, wingZ + 4.5));
+            engineOffsets.push(new THREE.Vector3(side * 10.4, -radius * 0.68, wingZ + 4.5));
         }
     } else if (family === 'heavy4') {
         length = 72;
-        span = 70;
-        radius = 3.4;
+        span = 69.5;
+        radius = 3.35;
         wingZ = -3.0;
-        sweep = 16.0;
-        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 13.0, 3.0, sweep, 0.85, mats.wingMat, mats.wingletMat, true);
+        sweep = 16.2;
+        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat, mats.wingMat));
+        const wings = buildSweptWings(span, 13.0, 2.9, sweep, 0.82, mats.wingMat, mats.wingletMat, true);
         wings.position.set(0, -radius * 0.35, wingZ);
         root.add(wings);
         root.add(buildTailAssembly(length, radius, 24.0, 13.5, mats.wingMat, mats.tailMat, false));
 
         for (const side of [-1, 1]) {
-            const inner = buildTurbofan(1.65, 6.0, mats.engineMat, mats.darkMetalMat);
-            inner.position.set(side * 11.5, -radius * 0.65, wingZ + 1.2);
+            const inner = buildTurbofan(1.62, 6.0, mats.engineMat, mats.darkMetalMat);
+            inner.position.set(side * 11.4, -radius * 0.65, wingZ + 1.0);
             root.add(inner);
 
-            const outer = buildTurbofan(1.55, 5.6, mats.engineMat, mats.darkMetalMat);
-            outer.position.set(side * 21.5, -radius * 0.38, wingZ + 6.4);
+            const outer = buildTurbofan(1.50, 5.5, mats.engineMat, mats.darkMetalMat);
+            outer.position.set(side * 21.4, -radius * 0.38, wingZ + 6.4);
             root.add(outer);
 
-            engineOffsets.push(new THREE.Vector3(side * 11.5, -radius * 0.65, wingZ + 4.5));
-            engineOffsets.push(new THREE.Vector3(side * 21.5, -radius * 0.38, wingZ + 9.5));
+            engineOffsets.push(new THREE.Vector3(side * 11.4, -radius * 0.65, wingZ + 4.5));
+            engineOffsets.push(new THREE.Vector3(side * 21.4, -radius * 0.38, wingZ + 9.5));
         }
     } else if (family === 'bizjet') {
-        length = 26;
-        span = 25;
-        radius = 1.25;
+        length = 25.5;
+        span = 24.8;
+        radius = 1.22;
         wingZ = 0.8;
-        sweep = 5.4;
-        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 4.6, 1.35, sweep, 0.34, mats.wingMat, mats.wingletMat, true);
+        sweep = 5.5;
+        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat, mats.wingMat));
+        const wings = buildSweptWings(span, 4.5, 1.25, sweep, 0.32, mats.wingMat, mats.wingletMat, true);
         wings.position.set(0, -radius * 0.35, wingZ);
         root.add(wings);
-        root.add(buildTailAssembly(length, radius, 8.6, 5.2, mats.wingMat, mats.tailMat, true));
+        root.add(buildTailAssembly(length, radius, 8.4, 5.0, mats.wingMat, mats.tailMat, true));
 
-        // Rear fuselage-mounted twin engines
         for (const side of [-1, 1]) {
-            const eng = buildTurbofan(0.68, 3.4, mats.engineMat, mats.darkMetalMat);
-            eng.position.set(side * (radius + 0.82), radius * 0.25, length * 0.24);
+            const eng = buildTurbofan(0.66, 3.4, mats.engineMat, mats.darkMetalMat);
+            eng.position.set(side * (radius + 0.78), radius * 0.24, length * 0.24);
             root.add(eng);
-            engineOffsets.push(new THREE.Vector3(side * (radius + 0.82), radius * 0.25, length * 0.35));
+            engineOffsets.push(new THREE.Vector3(side * (radius + 0.78), radius * 0.24, length * 0.35));
         }
     } else if (family === 'turboprop') {
-        length = 24;
-        span = 26;
-        radius = 1.3;
+        length = 24.5;
+        span = 26.5;
+        radius = 1.28;
         wingZ = -1.0;
-        sweep = 0.8;
+        sweep = 0.7;
         root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 3.6, 1.8, sweep, 0.35, mats.wingMat, mats.wingletMat, false);
-        wings.position.set(0, radius * 0.65, wingZ); // high wing!
+        const wings = buildSweptWings(span, 3.5, 1.65, sweep, 0.33, mats.wingMat, mats.wingletMat, false);
+        wings.position.set(0, radius * 0.65, wingZ);
         root.add(wings);
-        root.add(buildTailAssembly(length, radius, 8.8, 5.2, mats.wingMat, mats.tailMat, true));
+        root.add(buildTailAssembly(length, radius, 8.6, 5.2, mats.wingMat, mats.tailMat, true));
 
         const propMat = new THREE.MeshBasicMaterial({
             map: getPropDiscTexture(),
@@ -408,26 +430,37 @@ export function createAircraftModel(ac) {
             depthWrite: false,
         });
         for (const side of [-1, 1]) {
-            const nac = buildTurbofan(0.55, 3.6, mats.engineMat, mats.darkMetalMat);
-            nac.position.set(side * 4.4, radius * 0.45, wingZ - 0.6);
+            const nac = buildTurbofan(0.54, 3.7, mats.engineMat, mats.darkMetalMat);
+            nac.position.set(side * 4.5, radius * 0.45, wingZ - 0.6);
             root.add(nac);
 
-            const disc = new THREE.Mesh(new THREE.CircleGeometry(1.75, 20), propMat);
-            disc.position.set(side * 4.4, radius * 0.45, wingZ - 2.55);
+            const disc = new THREE.Mesh(new THREE.CircleGeometry(1.8, 20), propMat);
+            disc.position.set(side * 4.5, radius * 0.45, wingZ - 2.6);
             root.add(disc);
             spinners.push({ mesh: disc, axis: 'z', speed: 26 });
         }
+    } else if (family === 'glider') {
+        length = 9.2;
+        span = 21.0;
+        radius = 0.48;
+        wingZ = -0.5;
+        sweep = 0.35;
+        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
+        const wings = buildSweptWings(span, 1.15, 0.42, sweep, 0.14, mats.wingMat, mats.wingletMat, true);
+        wings.position.set(0, radius * 0.2, wingZ);
+        root.add(wings);
+        root.add(buildTailAssembly(length, radius, 3.2, 1.8, mats.wingMat, mats.tailMat, true));
     } else if (family === 'prop') {
-        length = 11;
-        span = 13.5;
-        radius = 0.8;
+        length = 10.5;
+        span = 13.2;
+        radius = 0.74;
         wingZ = -0.8;
         sweep = 0.2;
         root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 2.0, 1.3, sweep, 0.22, mats.wingMat, mats.wingletMat, false);
+        const wings = buildSweptWings(span, 1.9, 1.25, sweep, 0.20, mats.wingMat, mats.wingletMat, false);
         wings.position.set(0, radius * 0.65, wingZ);
         root.add(wings);
-        root.add(buildTailAssembly(length, radius, 4.4, 2.6, mats.wingMat, mats.tailMat, false));
+        root.add(buildTailAssembly(length, radius, 4.2, 2.5, mats.wingMat, mats.tailMat, false));
 
         const propMat = new THREE.MeshBasicMaterial({
             map: getPropDiscTexture(),
@@ -436,35 +469,33 @@ export function createAircraftModel(ac) {
             depthWrite: false,
         });
         const disc = new THREE.Mesh(new THREE.CircleGeometry(1.15, 18), propMat);
-        disc.position.set(0, 0, -length * 0.51);
+        disc.position.set(0, 0, -length * 0.52);
         root.add(disc);
         spinners.push({ mesh: disc, axis: 'z', speed: 30 });
     } else if (family === 'heli') {
         length = 14;
         span = 12;
-        radius = 1.25;
+        radius = 1.2;
         sweep = 0;
-        const cabin = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), mats.fuselageMat);
-        cabin.scale.set(0.95, 0.9, 2.2);
+        const cabin = new THREE.Mesh(new THREE.SphereGeometry(radius, 18, 14), mats.fuselageMat);
+        cabin.scale.set(0.92, 0.88, 2.2);
         cabin.position.set(0, 0, -1.6);
         root.add(cabin);
 
-        const boomGeo = new THREE.CylinderGeometry(0.22, 0.46, 7.6, 10);
+        const boomGeo = new THREE.CylinderGeometry(0.20, 0.44, 7.6, 12);
         boomGeo.rotateX(Math.PI / 2);
         const boom = new THREE.Mesh(boomGeo, mats.tailMat);
         boom.position.set(0, 0.25, 3.6);
         root.add(boom);
 
-        // Skids
         for (const side of [-1, 1]) {
-            const skidGeo = new THREE.CylinderGeometry(0.08, 0.08, 4.8, 8);
+            const skidGeo = new THREE.CylinderGeometry(0.075, 0.075, 4.8, 8);
             skidGeo.rotateX(Math.PI / 2);
             const skid = new THREE.Mesh(skidGeo, mats.darkMetalMat);
-            skid.position.set(side * 1.15, -1.25, -1.4);
+            skid.position.set(side * 1.12, -1.22, -1.4);
             root.add(skid);
         }
 
-        // Main rotor blurred disc
         const rotorMat = new THREE.MeshBasicMaterial({
             map: getPropDiscTexture(),
             transparent: true,
@@ -477,69 +508,76 @@ export function createAircraftModel(ac) {
         root.add(mainRotor);
         spinners.push({ mesh: mainRotor, axis: 'y', speed: 22 });
     } else {
-        // Default: Narrowbody Twin-Jet (B737 / A320 / E175)
-        length = 39;
-        span = 36;
-        radius = 1.95;
-        wingZ = -1.2;
-        sweep = 7.4;
-        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat));
-        const wings = buildSweptWings(span, 7.0, 1.8, sweep, 0.50, mats.wingMat, mats.wingletMat, true);
+        // Narrowbody / Regional Twin-Jet (E170/E175 slightly more compact than B738/A321)
+        const t = (ac.aircraft_type || '').toUpperCase();
+        const isRegionalEJet = /^(E17|EJ7|E75|E19|E29|BCS|A22)/.test(t);
+        length = isRegionalEJet ? 31.8 : 39.2;
+        span = isRegionalEJet ? 28.7 : 35.8;
+        radius = isRegionalEJet ? 1.68 : 1.92;
+        wingZ = -1.1;
+        sweep = isRegionalEJet ? 6.2 : 7.6;
+        root.add(buildSculptedFuselage(length, radius, mats.fuselageMat, mats.wingMat));
+        const wings = buildSweptWings(
+            span,
+            isRegionalEJet ? 5.6 : 7.0,
+            isRegionalEJet ? 1.45 : 1.72,
+            sweep,
+            isRegionalEJet ? 0.42 : 0.50,
+            mats.wingMat,
+            mats.wingletMat,
+            true
+        );
         wings.position.set(0, -radius * 0.35, wingZ);
         root.add(wings);
-        root.add(buildTailAssembly(length, radius, 13.5, 7.6, mats.wingMat, mats.tailMat, false));
+        root.add(buildTailAssembly(length, radius, isRegionalEJet ? 10.6 : 13.4, isRegionalEJet ? 6.2 : 7.6, mats.wingMat, mats.tailMat, false));
 
+        const engX = isRegionalEJet ? 4.9 : 6.1;
         for (const side of [-1, 1]) {
-            const eng = buildTurbofan(1.15, 4.3, mats.engineMat, mats.darkMetalMat);
-            eng.position.set(side * 6.2, -radius * 0.62, wingZ + 0.1);
+            const eng = buildTurbofan(isRegionalEJet ? 0.98 : 1.14, isRegionalEJet ? 3.8 : 4.4, mats.engineMat, mats.darkMetalMat);
+            eng.position.set(side * engX, -radius * 0.64, wingZ + 0.05);
             root.add(eng);
-            engineOffsets.push(new THREE.Vector3(side * 6.2, -radius * 0.62, wingZ + 2.6));
+            engineOffsets.push(new THREE.Vector3(side * engX, -radius * 0.64, wingZ + 2.5));
         }
     }
 
-    // ── Realistic Aviation Lighting Rig ────────────────────────────────────────
-    const lightScale = Math.max(2.6, span * 0.14);
-    const wingtipZ = wingZ + sweep + 0.5;
+    // ── Razor-Sharp Pinpoint Optical Aviation Lighting Rig ─────────────────────
+    const lightScale = Math.max(1.15, span * 0.052);
+    const wingtipZ = wingZ + sweep + 0.4;
 
-    // Port (left, -X) steady RED nav light
-    const portNav = makeLightSprite(0xff1e27, lightScale * 1.15);
-    portNav.position.set(-span * 0.5, 0.2, wingtipZ);
+    const portNav = makeLightSprite(0xff2430, lightScale * 1.15);
+    portNav.position.set(-span * 0.5, 0.15, wingtipZ);
     root.add(portNav);
 
-    // Starboard (right, +X) steady GREEN nav light
-    const stbdNav = makeLightSprite(0x00ff73, lightScale * 1.15);
-    stbdNav.position.set(span * 0.5, 0.2, wingtipZ);
+    const stbdNav = makeLightSprite(0x00ff78, lightScale * 1.15);
+    stbdNav.position.set(span * 0.5, 0.15, wingtipZ);
     root.add(stbdNav);
 
-    // Aft tail steady WHITE nav light
-    const tailNav = makeLightSprite(0xf8fafc, lightScale * 0.9);
-    tailNav.position.set(0, 0.4, length * 0.51);
+    const tailNav = makeLightSprite(0xf8fafc, lightScale * 0.92);
+    tailNav.position.set(0, 0.3, length * 0.505);
     root.add(tailNav);
 
-    // Belly anti-collision RED beacon (most prominent beacon when looking up!)
-    const bellyBeacon = makeLightSprite(0xff1722, lightScale * 1.65);
-    bellyBeacon.position.set(0, -radius * 1.08, wingZ * 0.4);
+    const bellyBeacon = makeLightSprite(0xff1a26, lightScale * 1.75);
+    bellyBeacon.position.set(0, -radius * 1.06, wingZ * 0.35);
     root.add(bellyBeacon);
 
-    // Wingtip high-intensity xenon WHITE strobes
-    const portStrobe = makeLightSprite(0xffffff, lightScale * 2.1);
-    portStrobe.position.set(-span * 0.505, 0.25, wingtipZ + 0.4);
+    const portStrobe = makeLightSprite(0xffffff, lightScale * 2.35);
+    portStrobe.position.set(-span * 0.504, 0.2, wingtipZ + 0.3);
     root.add(portStrobe);
 
-    const stbdStrobe = makeLightSprite(0xffffff, lightScale * 2.1);
-    stbdStrobe.position.set(span * 0.505, 0.25, wingtipZ + 0.4);
+    const stbdStrobe = makeLightSprite(0xffffff, lightScale * 2.35);
+    stbdStrobe.position.set(span * 0.504, 0.2, wingtipZ + 0.3);
     root.add(stbdStrobe);
 
-    // Twin forward landing lights (warm halogen glow, automatically on below 10,000 ft!)
     const landingLights = [];
-    for (const side of [-1, 1]) {
-        const ll = makeLightSprite(0xfff1cc, lightScale * 1.9);
-        ll.position.set(side * (radius + 1.8), -radius * 0.4, wingZ - 1.5);
-        root.add(ll);
-        landingLights.push(ll);
+    if (family !== 'glider' && family !== 'heli') {
+        for (const side of [-1, 1]) {
+            const ll = makeLightSprite(0xfff4d4, lightScale * 2.1);
+            ll.position.set(side * (radius + 1.35), -radius * 0.38, wingZ - 1.3);
+            root.add(ll);
+            landingLights.push(ll);
+        }
     }
 
-    // Deterministic phase offset per ICAO hex so planes never strobe in artificial lockstep
     let hash = 0;
     for (let i = 0; i < (ac.hex || '').length; i++) {
         hash = ((hash << 5) - hash + ac.hex.charCodeAt(i)) | 0;
@@ -549,6 +587,8 @@ export function createAircraftModel(ac) {
     return {
         root,
         family,
+        span,
+        length,
         liveryKey,
         engineOffsets,
         spinners,
@@ -562,40 +602,45 @@ export function createAircraftModel(ac) {
             landingLights,
             phaseOffset,
         },
-        updateEffects(dtSec, elapsedSec, altitudeFt, nightIntensity) {
-            // Spin propellers / helicopter rotors
+        updateEffects(dtSec, elapsedSec, altitudeFt, nightIntensity, alpha = 1.0) {
             for (const s of spinners) {
                 s.mesh.rotation[s.axis] += dtSec * s.speed;
             }
 
-            const t = elapsedSec + phaseOffset * 3.7;
-            // Boost aviation light glow at dusk/night and in True-Black mode
-            const vis = 0.55 + 0.65 * nightIntensity;
+            if (family === 'glider') {
+                portNav.material.opacity = 0;
+                stbdNav.material.opacity = 0;
+                tailNav.material.opacity = 0;
+                bellyBeacon.material.opacity = 0;
+                portStrobe.material.opacity = 0;
+                stbdStrobe.material.opacity = 0;
+                return;
+            }
 
-            portNav.material.opacity = 0.85 * vis;
-            stbdNav.material.opacity = 0.85 * vis;
+            const t = elapsedSec + phaseOffset * 3.7;
+            const vis = (0.50 + 0.65 * nightIntensity) * alpha;
+
+            portNav.material.opacity = 0.88 * vis;
+            stbdNav.material.opacity = 0.88 * vis;
             tailNav.material.opacity = 0.72 * vis;
 
-            // Red anti-collision beacon (~1.05s period, crisp 160ms pulse)
             const beaconCycle = t % 1.05;
-            const beaconOn = beaconCycle < 0.16 ? Math.sin((beaconCycle / 0.16) * Math.PI) : 0.0;
-            bellyBeacon.material.opacity = beaconOn * 1.0 * vis;
+            const beaconOn = beaconCycle < 0.15 ? Math.sin((beaconCycle / 0.15) * Math.PI) : 0.0;
+            bellyBeacon.material.opacity = beaconOn * 1.05 * vis;
 
-            // Twin-burst xenon wingtip strobe (authentic Airbus/Boeing double flash every 1.45s)
             const strobeCycle = (t + 0.45) % 1.45;
             let strobeOn = 0.0;
-            if (strobeCycle < 0.075) {
+            if (strobeCycle < 0.065) {
                 strobeOn = 1.0;
-            } else if (strobeCycle > 0.19 && strobeCycle < 0.265) {
+            } else if (strobeCycle > 0.18 && strobeCycle < 0.245) {
                 strobeOn = 0.92;
             }
-            portStrobe.material.opacity = strobeOn * 1.0 * vis;
-            stbdStrobe.material.opacity = strobeOn * 1.0 * vis;
+            portStrobe.material.opacity = strobeOn * 1.1 * vis;
+            stbdStrobe.material.opacity = strobeOn * 1.1 * vis;
 
-            // Landing lights automatically illuminate below 10,500 ft
-            const landingAlpha = altitudeFt < 10500 ? THREE.MathUtils.clamp((10500 - altitudeFt) / 2500, 0.25, 1.0) : 0.0;
+            const landingAlpha = altitudeFt < 10500 ? THREE.MathUtils.clamp((10500 - altitudeFt) / 2800, 0.22, 1.0) : 0.0;
             for (const ll of landingLights) {
-                ll.material.opacity = landingAlpha * 0.92 * vis;
+                ll.material.opacity = landingAlpha * 0.90 * vis;
             }
         },
     };

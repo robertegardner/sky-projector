@@ -1,5 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { classifyAirframe } from './aircraftFactory.js';
+import { classifyAirframe, createAircraftModel } from './aircraftFactory.js';
+import { formatAircraftType, inferAirlineName } from './aircraftMeta.js';
+import { resolveLiveryKey } from './liveries.js';
 import { SkyDomeSystem } from './skyDome.js';
 import {
     BRIGHT_STARS,
@@ -10,7 +12,7 @@ import {
     projectSkyAzElev,
     raDecToAzElev,
 } from './skyCatalog.js';
-import { altitudeToRgb, drawPlanformAircraft, rgbStr } from './planformCraft.js';
+import { altitudeToRgb, computeGlyphRadiusPx, drawPlanformAircraft, rgbStr } from './planformCraft.js';
 
 const KNOTS_TO_MPS = 0.514444;
 const FPM_TO_MPS = 0.00508;
@@ -87,6 +89,7 @@ class CeilingProjectorApp {
         this.stageEl = document.getElementById('stage');
         this.glCanvas = document.getElementById('gl-canvas');
         this.skyCanvas = document.getElementById('sky-canvas');
+        this.craftCanvas = document.getElementById('craft-canvas');
         this.ctx = this.skyCanvas.getContext('2d');
         this.vignetteEl = document.getElementById('vignette-mask');
         this.toastEl = document.getElementById('toast');
@@ -96,7 +99,7 @@ class CeilingProjectorApp {
         this.addressHomeBtn = document.getElementById('address-home-btn');
         this._lastViewpointKey = '';
 
-        // Background WebGL renderer for Full Photorealistic Atmospheric Sky & Volumetric Clouds
+        // 1. Background WebGL renderer for Full Photorealistic Atmospheric Sky & Volumetric Clouds
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.glCanvas,
             antialias: true,
@@ -116,6 +119,39 @@ class CeilingProjectorApp {
         this.camera.lookAt(0, 1000, 0);
         this.skyDome = new SkyDomeSystem(this.scene);
         this.skyDome.stars.visible = false;
+
+        // 2. Distortion-Free 3D PBR Orthographic Aircraft Renderer (for 'photoreal' mode — zero wide-angle warp!)
+        this.craftRenderer = new THREE.WebGLRenderer({
+            canvas: this.craftCanvas,
+            antialias: true,
+            alpha: true,
+            powerPreference: 'high-performance',
+        });
+        this.craftRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.craftRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.craftRenderer.toneMappingExposure = 1.12;
+        this.craftRenderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.craftRenderer.setClearColor(0x000000, 0);
+
+        this.craftScene = new THREE.Scene();
+        const hw = window.innerWidth * 0.5;
+        const hh = window.innerHeight * 0.5;
+        this.orthoCamera = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 1, 3000);
+        this.orthoCamera.position.set(0, 0, 1000);
+        this.orthoCamera.lookAt(0, 0, 0);
+
+        this.craftHemiLight = new THREE.HemisphereLight(0xdce8ff, 0x38465e, 1.25);
+        this.craftScene.add(this.craftHemiLight);
+
+        this.craftSunLight = new THREE.DirectionalLight(0xfff4e0, 2.35);
+        this.craftSunLight.position.set(400, 350, 520);
+        this.craftScene.add(this.craftSunLight);
+
+        this.craftRimLight = new THREE.DirectionalLight(0x9ac5ff, 0.90);
+        this.craftRimLight.position.set(-420, -280, -240);
+        this.craftScene.add(this.craftRimLight);
+
+        this.craftNodes = new Map();
 
         // Skylight animation engine state
         this.tracks = new Map();
@@ -180,7 +216,7 @@ class CeilingProjectorApp {
         }, { passive: true });
         wakeCursor();
 
-        this.skyCanvas.addEventListener('click', (e) => {
+        this.stageEl.addEventListener('click', (e) => {
             const hit = this._findNearestPickable(e.clientX, e.clientY);
             if (!hit) {
                 this.selectedHex = null;
@@ -351,6 +387,13 @@ class CeilingProjectorApp {
         this.camera.aspect = this.w / Math.max(this.h, 1);
         this.camera.updateProjectionMatrix();
 
+        this.craftRenderer.setSize(this.w, this.h, false);
+        this.orthoCamera.left = -this.w * 0.5;
+        this.orthoCamera.right = this.w * 0.5;
+        this.orthoCamera.top = this.h * 0.5;
+        this.orthoCamera.bottom = -this.h * 0.5;
+        this.orthoCamera.updateProjectionMatrix();
+
         this.skyCanvas.width = Math.round(this.w * this.dpr);
         this.skyCanvas.height = Math.round(this.h * this.dpr);
         this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -425,6 +468,7 @@ class CeilingProjectorApp {
         const vpKey = `${vp.mode || 'home'}:${Number(obs.lat || 0).toFixed(2)},${Number(obs.lon || 0).toFixed(2)}`;
         if (this._lastViewpointKey && this._lastViewpointKey !== vpKey) {
             this.tracks.clear();
+            this._clearAllCraftNodes();
             this.selectedHex = null;
             this.hoveredHex = null;
             const label = vp.mode === 'address' ? (vp.label || vp.address || obs.name) : `${obs.name || 'Home'} Sky`;
@@ -721,6 +765,9 @@ class CeilingProjectorApp {
 
         if (cfg.calibration_grid) {
             this._drawCompassAndRings(ctx, cfg, projOpts, brightness);
+        } else if ((cfg.visual_style || 'skylight') === 'skylight' && trueBlack) {
+            // Whisper-quiet dotted concentric range rings & compass ticks (signature skylight.png depth)
+            this._drawSkylightWhisperRings(ctx, cfg, projOpts, brightness);
         }
 
         this._drawAllAircraft(ctx, dt, nowMs * 0.001, cfg, projOpts, brightness, nightIntensity, astronomy, trueBlack);
@@ -926,11 +973,13 @@ class CeilingProjectorApp {
                 stale = Math.max(0, stale - downFor);
                 if (nowSec - tr.lastSeenSec > 90.0) {
                     this.tracks.delete(hex);
+                    this._removeCraftNode(hex);
                     continue;
                 }
             }
             if (stale > STALE_SEC) {
                 this.tracks.delete(hex);
+                this._removeCraftNode(hex);
                 if (this.selectedHex === hex) this.selectedHex = null;
                 continue;
             }
@@ -963,11 +1012,21 @@ class CeilingProjectorApp {
             if (alpha < 0.02) continue;
 
             const rawHeadingRad = this._computeScreenHeading(tr, sample, renderSec, mode, projOpts);
+            let turnRateRadSec = 0;
             if (tr.headingSmoothRad == null) {
                 tr.headingSmoothRad = rawHeadingRad;
             } else {
-                tr.headingSmoothRad = shortestArcEaseRad(tr.headingSmoothRad, rawHeadingRad, Math.min(1, dt * 6.0));
+                const prevH = tr.headingSmoothRad;
+                tr.headingSmoothRad = shortestArcEaseRad(prevH, rawHeadingRad, Math.min(1, dt * 6.0));
+                const deltaH = ((tr.headingSmoothRad - prevH + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+                turnRateRadSec = deltaH / Math.max(0.004, dt);
             }
+
+            // Smooth 3D roll bank into turns (+/- 25 deg) & climb/descent pitch (+/- 6 deg)
+            const targetBank = THREE.MathUtils.clamp(turnRateRadSec * 2.8, -0.44, 0.44);
+            tr.bankRad = (tr.bankRad || 0) + (targetBank - (tr.bankRad || 0)) * Math.min(1, dt * 3.0);
+            const targetPitch = THREE.MathUtils.clamp(((tr.data.vert_rate || 0) / 2500) * 0.10, -0.10, 0.10);
+            tr.pitchRad = (tr.pitchRad || 0) + (targetPitch - (tr.pitchRad || 0)) * Math.min(1, dt * 3.0);
 
             const isActive = hex === this.hoveredHex || hex === this.selectedHex;
             const targetHover = isActive ? 1.45 : 1.0;
@@ -1011,24 +1070,33 @@ class CeilingProjectorApp {
             }
         }
 
-        // 2. Distortion-Free Aircraft Glyphs / Planforms
-        for (const v of visibles) {
-            const res = drawPlanformAircraft(ctx, {
-                x: v.projected.x,
-                y: v.projected.y,
-                screenAngleRad: v.screenAngleRad,
-                ac: v.tr.data,
-                lockedFamily: v.tr.lockedFamily,
-                baseSizePx,
-                slantScale: v.slantScale,
-                hoverScale: v.hoverScale,
-                isActive: v.isActive,
-                alpha: v.alpha,
-                elapsedSec: this._elapsed,
-                style,
-                nightIntensity,
-            });
-            v.radiusPx = res.radiusPx;
+        // 2. Distortion-Free Aircraft Rendering:
+        //    - 'skylight': Authentic cpaczek/skylight X-Ray Stencil Glyphs on 2D canvas
+        //    - 'photoreal': True 3D PBR Sculpted Underside Airframes via WebGL OrthographicCamera
+        if (style === 'photoreal') {
+            this.craftCanvas.style.visibility = 'visible';
+            for (const v of visibles) {
+                v.radiusPx = computeGlyphRadiusPx(v.tr.data, v.tr.lockedFamily, baseSizePx, v.slantScale, v.hoverScale) * 1.15;
+            }
+            this._renderPhotoreal3DAircraft(visibles, dt, baseSizePx, nightIntensity, brightness, astronomy, projOpts);
+        } else {
+            this.craftCanvas.style.visibility = 'hidden';
+            for (const v of visibles) {
+                const res = drawPlanformAircraft(ctx, {
+                    x: v.projected.x,
+                    y: v.projected.y,
+                    screenAngleRad: v.screenAngleRad,
+                    ac: v.tr.data,
+                    lockedFamily: v.tr.lockedFamily,
+                    baseSizePx,
+                    slantScale: v.slantScale,
+                    hoverScale: v.hoverScale,
+                    isActive: v.isActive,
+                    alpha: v.alpha,
+                    elapsedSec: this._elapsed,
+                });
+                v.radiusPx = res.radiusPx;
+            }
         }
 
         // Nearest first for label priority & spotlight banner
@@ -1046,6 +1114,106 @@ class CeilingProjectorApp {
         if (spotlightTarget) {
             this._drawSpotlightBanner(ctx, spotlightTarget);
         }
+    }
+
+    _clearAllCraftNodes() {
+        for (const hex of Array.from(this.craftNodes.keys())) {
+            this._removeCraftNode(hex);
+        }
+    }
+
+    _removeCraftNode(hex) {
+        const entry = this.craftNodes.get(hex);
+        if (!entry) return;
+        this.craftScene.remove(entry.screenPivot);
+        this.craftNodes.delete(hex);
+    }
+
+    _ensureCraftNode(tr) {
+        const liveryKey = resolveLiveryKey(tr.data.callsign, tr.data.airline, tr.hex);
+        const modelKey = `${tr.lockedFamily}|${liveryKey}|${tr.data.aircraft_type || ''}`;
+        let entry = this.craftNodes.get(tr.hex);
+        if (entry && entry.modelKey !== modelKey) {
+            this._removeCraftNode(tr.hex);
+            entry = null;
+        }
+        if (!entry) {
+            const model = createAircraftModel(tr.data, tr.lockedFamily);
+
+            // Rigid SO(3) belly-to-camera mount:
+            //   attitudePivot (3D roll/pitch in body frame)
+            //   -> flipY (PI) -> flipX (-PI/2) -> screenPivot (screen heading & pixel XY)
+            // Maps aircraft belly (-Y) -> +Z (facing viewer) and aircraft nose (-Z) -> +Y (screen up at rotZ=0)!
+            const attitudePivot = new THREE.Group();
+            attitudePivot.add(model.root);
+
+            const flipY = new THREE.Group();
+            flipY.rotation.y = Math.PI;
+            flipY.add(attitudePivot);
+
+            const flipX = new THREE.Group();
+            flipX.rotation.x = -Math.PI / 2;
+            flipX.add(flipY);
+
+            const screenPivot = new THREE.Group();
+            screenPivot.add(flipX);
+            this.craftScene.add(screenPivot);
+
+            entry = { screenPivot, attitudePivot, model, modelKey };
+            this.craftNodes.set(tr.hex, entry);
+        }
+        return entry;
+    }
+
+    _renderPhotoreal3DAircraft(visibles, dt, baseSizePx, nightIntensity, brightness, astronomy, projOpts) {
+        // Position 3D directional sunlight to match real sky sun/moon azimuth & elevation
+        const sunAz = ((astronomy?.sun_azimuth_deg ?? 210) - (projOpts.northOffsetDeg || 0)) * DEG_TO_RAD;
+        const sunEl = Math.max(14, Math.abs(astronomy?.sun_elevation_deg ?? 32)) * DEG_TO_RAD;
+        let lx = Math.sin(sunAz) * Math.cos(sunEl);
+        let ly = Math.cos(sunAz) * Math.cos(sunEl);
+        if (projOpts.mirrorX) lx = -lx;
+        if (projOpts.mirrorY) ly = -ly;
+        const lz = Math.sin(sunEl) * 0.9 + 0.35;
+        this.craftSunLight.position.set(lx * 600, ly * 600, lz * 600);
+
+        const dayFactor = 1.0 - nightIntensity;
+        this.craftSunLight.intensity = (0.95 + 1.65 * dayFactor) * brightness;
+        this.craftHemiLight.intensity = (0.95 + 0.55 * dayFactor) * brightness;
+        this.craftRimLight.intensity = (0.95 + 0.25 * nightIntensity) * brightness;
+
+        const activeSet = new Set();
+        for (let i = 0; i < visibles.length; i++) {
+            const v = visibles[i];
+            activeSet.add(v.tr.hex);
+            const entry = this._ensureCraftNode(v.tr);
+            entry.screenPivot.visible = true;
+
+            // Exact distortion-free screen coordinates in Orthographic pixel space
+            const wx = v.projected.x - this.w * 0.5;
+            const wy = this.h * 0.5 - v.projected.y;
+            const wz = i * 4.0;
+            entry.screenPivot.position.set(wx, wy, wz);
+            entry.screenPivot.rotation.z = -(v.screenAngleRad + Math.PI * 2 * 0.25);
+
+            // Scale real meters -> screen pixels (with gentle floor so light GA props stay detailed)
+            const pxPerM = (baseSizePx * 1.18 * v.slantScale * v.hoverScale) / 18.0;
+            const minSpanPx = 18.0 * v.hoverScale;
+            const effScale = Math.max(pxPerM, minSpanPx / Math.max(10, entry.model.span || 35));
+            entry.screenPivot.scale.setScalar(effScale);
+
+            entry.attitudePivot.rotation.z = -(v.tr.bankRad || 0);
+            entry.attitudePivot.rotation.x = v.tr.pitchRad || 0;
+
+            entry.model.updateEffects(dt, this._elapsed, v.sample.altFt, nightIntensity, v.alpha);
+        }
+
+        for (const [hex, entry] of this.craftNodes.entries()) {
+            if (!activeSet.has(hex)) {
+                entry.screenPivot.visible = false;
+            }
+        }
+
+        this.craftRenderer.render(this.craftScene, this.orthoCamera);
     }
 
     /**
@@ -1217,6 +1385,7 @@ class CeilingProjectorApp {
             const lines = [];
             lines.push({ text: d.callsign || d.hex, title: true });
 
+            const typeDisplay = formatAircraftType(d.aircraft_type);
             const routeCodes = d.origin_iata && d.dest_iata ? `${d.origin_iata} → ${d.dest_iata}` : '';
             const routeCities = d.origin_name && d.dest_name ? `${d.origin_name} → ${d.dest_name}` : '';
             const altFt = Math.round(v.sample.altFt || d.altitude || 0);
@@ -1225,13 +1394,13 @@ class CeilingProjectorApp {
             if (labelMode === 'subtle' && !v.isActive) {
                 if (routeCodes) lines.push({ text: routeCodes, route: true });
             } else {
-                const sub1 = [d.aircraft_type, altStr, `${Math.round(d.speed || 0)} kt`].filter(Boolean).join('   ');
+                const sub1 = [typeDisplay, altStr, `${Math.round(d.speed || 0)} kt`].filter(Boolean).join('   ');
                 if (sub1) lines.push({ text: sub1 });
                 if (routeCodes || routeCities) {
                     const baseRoute = (routeCodes && routeCities)
                         ? `${routeCodes} · ${routeCities}`
                         : (routeCodes || routeCities);
-                    const distBit = d.miles_to_go > 2 ? ` · ${d.miles_to_go.toLocaleString()} mi` : '';
+                    const distBit = d.miles_to_go > 2 ? ` · ${d.miles_to_go.toLocaleString()} mi to go` : '';
                     lines.push({ text: baseRoute + distBit, route: true });
                 }
             }
@@ -1281,15 +1450,21 @@ class CeilingProjectorApp {
 
             const anchorX = chosen.x + blockW * 0.5 < v.projected.x ? chosen.x + blockW - 2 : chosen.x - 2;
             const anchorY = Math.max(chosen.y + 4, Math.min(v.projected.y, chosen.y + blockH - 4));
+            const dirX = anchorX - v.projected.x;
+            const dirY = anchorY - v.projected.y;
+            const dirLen = Math.hypot(dirX, dirY) || 1;
+            const startOffset = Math.min(dirLen * 0.6, (v.radiusPx || 14) + 3);
+            const startX = v.projected.x + (dirX / dirLen) * startOffset;
+            const startY = v.projected.y + (dirY / dirLen) * startOffset;
 
             ctx.save();
             ctx.strokeStyle = v.isActive
                 ? `rgba(240, 246, 255, ${0.55 * a})`
-                : `rgba(174, 186, 208, ${0.25 * a})`;
+                : `rgba(174, 182, 198, ${0.22 * a})`;
             ctx.lineWidth = v.isActive ? 1.3 : 1.0;
             if (v.isActive) ctx.setLineDash([3, 4]);
             ctx.beginPath();
-            ctx.moveTo(v.projected.x, v.projected.y);
+            ctx.moveTo(startX, startY);
             ctx.lineTo(anchorX, anchorY);
             ctx.stroke();
             ctx.setLineDash([]);
@@ -1302,13 +1477,13 @@ class CeilingProjectorApp {
             for (const ln of lines) {
                 if (ln.title) {
                     ctx.font = '500 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-                    ctx.fillStyle = `rgba(246, 248, 255, ${a})`;
+                    ctx.fillStyle = `rgba(245, 247, 255, ${a})`;
                 } else if (ln.route) {
-                    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-                    ctx.fillStyle = `rgba(154, 212, 255, ${0.92 * a})`;
+                    ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+                    ctx.fillStyle = `rgba(192, 204, 224, ${0.86 * a})`;
                 } else {
                     ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-                    ctx.fillStyle = `rgba(182, 192, 212, ${0.84 * a})`;
+                    ctx.fillStyle = `rgba(174, 182, 198, ${0.80 * a})`;
                 }
                 ctx.fillText(ln.text, chosen.x, ty);
                 ty += lh;
@@ -1331,8 +1506,8 @@ class CeilingProjectorApp {
             : (d.origin_iata && d.dest_iata ? `${d.origin_iata} → ${d.dest_iata}` : '');
 
         const details = [
-            d.airline,
-            d.aircraft_type,
+            inferAirlineName(d.callsign, d.airline),
+            formatAircraftType(d.aircraft_type),
             d.registration,
             altStr,
             `${Math.round(d.speed || 0)} kt`,
@@ -1350,6 +1525,42 @@ class CeilingProjectorApp {
         ctx.font = '400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.fillStyle = `rgba(180, 194, 218, ${0.84 * a})`;
         ctx.fillText(details, x, y + 25);
+        ctx.restore();
+    }
+
+    _drawSkylightWhisperRings(ctx, cfg, projOpts, brightness) {
+        const { cx, cy, fieldRadiusPx, northOffsetDeg, mirrorX, mirrorY } = projOpts;
+        ctx.save();
+        ctx.strokeStyle = `rgba(58, 66, 86, ${0.38 * brightness})`;
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([2, 7]);
+        const ringCount = 6;
+        for (let i = 1; i <= ringCount; i++) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, (fieldRadiusPx * i) / ringCount, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Tiny zenith center dot
+        ctx.fillStyle = `rgba(58, 66, 86, ${0.65 * brightness})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Whisper-quiet N / E / S / W edge letters (matches skylight.png)
+        ctx.font = '300 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = `rgba(174, 182, 198, ${0.28 * brightness})`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const [lbl, deg] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]]) {
+            const theta = (deg - northOffsetDeg) * DEG_TO_RAD;
+            let dx = Math.sin(theta) * fieldRadiusPx * 1.025;
+            let dy = -Math.cos(theta) * fieldRadiusPx * 1.025;
+            if (mirrorX) dx = -dx;
+            if (mirrorY) dy = -dy;
+            ctx.fillText(lbl, cx + dx, cy + dy);
+        }
         ctx.restore();
     }
 

@@ -43,15 +43,15 @@ const LIVERIES = {
     },
     SWA: {
         name: 'SOUTHWEST',
-        fuselage: '#1d4ed8',
-        belly: '#1d4ed8',
-        stripe: '#dc2626',
-        accent: '#f59e0b',
-        tail: '#dc2626',
-        engine: '#1d4ed8',
+        fuselage: '#244682',
+        belly: '#1e3a6e',
+        stripe: '#b91c1c',
+        accent: '#d97706',
+        tail: '#b91c1c',
+        engine: '#244682',
         wing: '#cfd6e0',
-        metalness: 0.28,
-        roughness: 0.32,
+        metalness: 0.34,
+        roughness: 0.28,
     },
     JBU: {
         name: 'jetBlue',
@@ -91,15 +91,15 @@ const LIVERIES = {
     },
     NKS: {
         name: 'SPIRIT',
-        fuselage: '#facc15',
-        belly: '#eab308',
+        fuselage: '#dfc02e',
+        belly: '#cbb026',
         stripe: '#111827',
         accent: '#111827',
-        tail: '#facc15',
-        engine: '#facc15',
-        wing: '#d9dde2',
-        metalness: 0.22,
-        roughness: 0.34,
+        tail: '#dfc02e',
+        engine: '#1f2937',
+        wing: '#d5dae0',
+        metalness: 0.30,
+        roughness: 0.30,
     },
     FDX: {
         name: 'FedEx',
@@ -321,7 +321,7 @@ function buildFuselageTexture(spec) {
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
 
-    // Cylindrical UV wrap: Y = nose (0) to tail (512), X = circumference (belly near 0.25 & 0.75 depending on rotation)
+    // Cylindrical UV wrap: Y = nose (0) to tail (512), X = circumference (belly centered at X = 256)
     ctx.fillStyle = spec.fuselage;
     ctx.fillRect(0, 0, 512, 512);
 
@@ -329,50 +329,58 @@ function buildFuselageTexture(spec) {
     ctx.fillStyle = spec.belly;
     ctx.fillRect(128, 36, 256, 440);
 
-    // Subtle cheatline stripes along left & right fuselage sides
+    // Subtle cylindrical ambient-occlusion & curvature sheen across the belly
+    const cylGrad = ctx.createLinearGradient(128, 0, 384, 0);
+    cylGrad.addColorStop(0.0, 'rgba(15, 23, 42, 0.22)');
+    cylGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0.04)');
+    cylGrad.addColorStop(0.50, 'rgba(255, 255, 255, 0.12)');
+    cylGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.04)');
+    cylGrad.addColorStop(1.0, 'rgba(15, 23, 42, 0.22)');
+    ctx.fillStyle = cylGrad;
+    ctx.fillRect(128, 36, 256, 440);
+
+    // Subtle cheatline stripes along left & right fuselage flanks
     ctx.fillStyle = spec.stripe;
-    ctx.fillRect(122, 42, 10, 425);
-    ctx.fillRect(380, 42, 10, 425);
+    ctx.fillRect(123, 44, 6, 420);
+    ctx.fillRect(383, 44, 6, 420);
 
     ctx.fillStyle = spec.accent;
-    ctx.fillRect(114, 52, 6, 405);
-    ctx.fillRect(392, 52, 6, 405);
+    ctx.fillRect(117, 52, 4, 405);
+    ctx.fillRect(391, 52, 4, 405);
 
-    // Subtle aluminum fuselage panel seams
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+    // Boeing/Airbus metallic gray center wing-box belly fairing panel & dark wheel-well bay doors
+    ctx.fillStyle = 'rgba(184, 194, 206, 0.38)';
+    ctx.beginPath();
+    ctx.roundRect(198, 190, 116, 118, 28);
+    ctx.fill();
+
+    // Dark main landing-gear wheel-well bay seams (authentic telephoto underside detail!)
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+    ctx.beginPath();
+    ctx.roundRect(216, 232, 34, 40, 6);
+    ctx.roundRect(262, 232, 34, 40, 6);
+    ctx.fill();
+
+    // Nose landing-gear door seam
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(244, 58, 24, 30);
+
+    // Subtle aluminum fuselage skin ring seams
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.11)';
     ctx.lineWidth = 1;
-    for (let y = 48; y < 480; y += 32) {
+    for (let y = 48; y < 480; y += 28) {
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(512, y);
         ctx.stroke();
     }
 
-    // Passenger window dots along both flanks
-    ctx.fillStyle = 'rgba(255, 232, 180, 0.85)';
-    for (let y = 96; y < 395; y += 11) {
-        ctx.fillRect(98, y, 5, 4);
-        ctx.fillRect(409, y, 5, 4);
-    }
-
-    // Cockpit wrap-around dark glass near nose
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(40, 44, 72, 16);
-    ctx.fillRect(400, 44, 72, 16);
-
-    // Crisp airline title painted on the belly (authentic detail seen looking up!)
-    if (spec.name) {
-        ctx.save();
-        ctx.translate(256, 235);
-        ctx.rotate(-Math.PI / 2);
-        ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        // Choose high-contrast ink against belly color
-        const darkBelly = ['#1e3a8a', '#172554', '#1d4ed8', '#0f295c', '#0f2847', '#15803d', '#452815', '#1e3a5f', '#111827', '#526072'].includes(spec.belly);
-        ctx.fillStyle = darkBelly ? 'rgba(255,255,255,0.9)' : 'rgba(15,23,42,0.85)';
-        ctx.fillText(spec.name, 0, 0);
-        ctx.restore();
+    // Passenger window dots high along both upper flanks (only glimpsed when banking!)
+    ctx.fillStyle = 'rgba(255, 236, 195, 0.72)';
+    for (let y = 96; y < 395; y += 10) {
+        ctx.fillRect(96, y, 4, 3);
+        ctx.fillRect(412, y, 4, 3);
     }
 
     const tex = new THREE.CanvasTexture(canvas);
