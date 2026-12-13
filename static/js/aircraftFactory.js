@@ -1,36 +1,107 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { getLiveryMaterials, resolveLiveryKey } from './liveries.js';
 
+const HELI_SET = new Set([
+    'EC20', 'EC25', 'EC30', 'EC35', 'EC45', 'EC55', 'EC75', 'AS50', 'AS55', 'AS65', 'AS32',
+    'H125', 'H130', 'H135', 'H145', 'H160', 'H175', 'H215', 'H225', 'A109', 'A119', 'A139',
+    'AW139', 'A169', 'A189', 'B06', 'B06T', 'B206', 'B212', 'B214', 'B222', 'B407', 'B412',
+    'B427', 'B429', 'B430', 'B505', 'S61', 'S64', 'S76', 'S92', 'H60', 'UH60', 'H47', 'H64',
+    'H500', 'MD52', 'MD60', 'R22', 'R44', 'R66', 'EXEC', 'EXPL', 'GAZL', 'LYNX', 'NH90',
+    'PUMA', 'UH1', 'B105',
+]);
+
+const HEAVY4_SET = new Set([
+    'B741', 'B742', 'B743', 'B744', 'B748', 'B74S', 'B74R', 'B74D', 'B747',
+    'A388', 'A380', 'A342', 'A343', 'A345', 'A346', 'A340',
+    'C17', 'C5', 'C5M', 'A124', 'A225', 'IL76', 'IL96', 'B52', 'KC135', 'K35R',
+    'E3CF', 'E3TF', 'B703',
+]);
+
+const WIDEBODY_SET = new Set([
+    'A306', 'A30B', 'A310', 'A332', 'A333', 'A337', 'A338', 'A339', 'A330',
+    'A359', 'A35K', 'A350', 'B762', 'B763', 'B764', 'B767',
+    'B772', 'B77L', 'B773', 'B77W', 'B778', 'B779', 'B777',
+    'B788', 'B789', 'B78X', 'B787', 'KC46', 'MD11', 'DC10', 'L101', 'IL86',
+]);
+
+const BIZJET_REAR_SET = new Set([
+    'CRJ1', 'CRJ2', 'CRJ7', 'CRJ9', 'CRJX', 'CRJ',
+    'E135', 'E140', 'E145', 'E35L', 'E50P', 'E55P', 'E545', 'E550',
+    'MD80', 'MD81', 'MD82', 'MD83', 'MD87', 'MD88', 'MD90', 'B712', 'DC91', 'DC93', 'DC95', 'F70', 'F100',
+    'C25A', 'C25B', 'C25C', 'C25M', 'C500', 'C501', 'C510', 'C525', 'C550', 'C55B',
+    'C560', 'C56X', 'C650', 'C680', 'C68A', 'C700', 'C750',
+    'CL30', 'CL35', 'CL60', 'CL64', 'CL65', 'BD10', 'BD70',
+    'GLEX', 'GL5T', 'GL6T', 'GL7T', 'GA5C', 'GA6C', 'GA7C', 'G150', 'G200', 'G280',
+    'GLF2', 'GLF3', 'GLF4', 'GLF5', 'GLF6', 'G450', 'G550', 'G650',
+    'LJ23', 'LJ24', 'LJ25', 'LJ31', 'LJ35', 'LJ40', 'LJ45', 'LJ55', 'LJ60', 'LJ70', 'LJ75',
+    'FA10', 'FA20', 'FA50', 'F900', 'F2TH', 'FA6X', 'FA7X', 'FA8X',
+    'H25A', 'H25B', 'H25C', 'HA4T', 'HDJT', 'PRM1', 'GALX', 'ASTR', 'SBR1', 'PC24', 'EA50', 'SF50',
+]);
+
+const TWIN_PROP_SET = new Set([
+    'DH8A', 'DH8B', 'DH8C', 'DH8D', 'Q400', 'AT43', 'AT44', 'AT45', 'AT46',
+    'AT72', 'AT73', 'AT75', 'AT76', 'SF34', 'SB20', 'SW3', 'SW4', 'E110', 'E120',
+    'C212', 'CN35', 'C295', 'C408', 'B190', 'BE20', 'BE30', 'B300', 'B350', 'BE9L', 'BE99',
+    'JS31', 'JS32', 'JS41', 'D228', 'D328', 'F50', 'F27', 'ATP',
+    'C441', 'C425', 'C421', 'C414', 'C402', 'C340', 'C310',
+    'BE55', 'BE58', 'BE76', 'PA30', 'PA31', 'PA34', 'PA44', 'DA42', 'DA62',
+    'DHC6', 'DHC7', 'C130', 'C30J', 'P3', 'AN12', 'AN26', 'AN32', 'SH36', 'CVLT', 'SAAB', 'MU2', 'P180',
+]);
+
+const SINGLE_PROP_SET = new Set([
+    'C150', 'C152', 'C162', 'C170', 'C172', 'C72R', 'C175', 'C177', 'C180', 'C182', 'C185',
+    'C188', 'C206', 'C207', 'C208', 'C210', 'C337', 'SR20', 'SR22', 'S22T',
+    'PA18', 'PA24', 'PA28', 'P28A', 'P28B', 'P28R', 'P28T', 'PA32', 'P32R', 'PA38', 'PA46', 'P46T', 'M600',
+    'DA20', 'DA40', 'BE33', 'BE35', 'BE36', 'BE19', 'BE23', 'BE24', 'M20P', 'M20T',
+    'PC12', 'PC6', 'TBM7', 'TBM8', 'TBM9', 'TBM0', 'KODI',
+    'AA1', 'AA5', 'GLAS', 'COL3', 'COL4', 'RV3', 'RV4', 'RV6', 'RV7', 'RV8', 'RV9', 'RV10', 'RV12', 'RV14',
+    'GA8', 'G115', 'BL8', 'CH7', 'C140', 'J3', 'CITB',
+]);
+
+const GLIDER_SET = new Set([
+    'GLID', 'DISC', 'DUOD', 'VENT', 'NIMB', 'NIM3', 'NIM4', 'JANS', 'ARCE',
+    'DG40', 'DG80', 'DG1T', 'DG30', 'DG50', 'LS3', 'LS4', 'LS6', 'LS7', 'LS8',
+    'STD3', 'G103', 'G102', 'G104', 'PW5', 'PW6', 'L13', 'L23', 'L33',
+    'AS33', 'ASW', 'ASG', 'ASK', 'VENS', 'MOSQ', 'DIMO',
+]);
+
 /**
- * Classify ICAO aircraft type designators into 7 distinct 3D airframe families.
+ * Deterministic ICAO type + ADS-B emitter category classifier (ported from cpaczek/skylight).
+ * Never uses fluctuating live speed/altitude thresholds so aircraft glyphs NEVER flicker mid-flight!
  */
-export function classifyAirframe(typeCode = '', altitudeFt = 20000, speedKt = 350) {
-    const t = (typeCode || '').toUpperCase().trim();
-    if (/^(R22|R44|R66|B06|B206|B407|B412|B429|EC30|EC35|EC45|H125|H135|H145|H60|UH60|S76|S92|AW139|AS50|MD52)/.test(t)) {
-        return 'heli';
-    }
-    if (/^(B74|A38|A34|A124|IL76|B52|KC135|E3|P8)/.test(t) || t === 'C17' || t === 'C5' || t === 'C5M') {
-        return 'heavy4';
-    }
-    if (/^(B77|B78|B76|A35|A33|A310|A306|MD11|DC10|KC46)/.test(t)) {
-        return 'widebody';
-    }
-    if (/^(C172|C182|C152|C206|C210|PA28|PA32|PA46|SR20|SR22|DA40|DA42|BE36|BE35|M20|RV|TBM|PC12|PC24)/.test(t)) {
-        return 'prop';
-    }
-    if (/^(BE20|BE9L|B350|DH8|AT7|AT4|SF34|C130|P3|Q400|C208|E120)/.test(t)) {
-        return 'turboprop';
-    }
-    if (/^(CRJ|E135|E145|C5|C6|C7|CL3|CL6|GLF|GLEX|GA5C|GA6C|LJ|F2TH|FA7X|FA8X|H25B|E55P|E50P|HDJT|PRM1|GALX|B350)/.test(t)) {
-        return 'bizjet';
-    }
-    if (/^(B73|B38M|B39M|B75|A31|A32|A19|A20N|A21N|BCS|E17|E19|MD8|MD9|B712)/.test(t)) {
+export function classifyAirframe(typeCode = '', _altitudeFt = 20000, _speedKt = 350, category = '') {
+    const raw = (typeCode || '').toUpperCase().trim();
+    const cat = (category || '').toUpperCase().trim();
+    // Normalize free-text HexDB descriptions if present (e.g. "ERJ 170-200 LR", "EJ75", "EMBRAER 175")
+    const t = raw.replace(/[\s-]+/g, '');
+
+    if (cat === 'A7' || HELI_SET.has(raw) || HELI_SET.has(t)) return 'heli';
+    if (cat === 'B1' || cat === 'B2' || GLIDER_SET.has(raw) || GLIDER_SET.has(t)) return 'glider';
+    if (HEAVY4_SET.has(raw) || HEAVY4_SET.has(t) || /^(B74[0-9A-Z]|A38[0-9]|A34[0-9])/.test(t)) return 'heavy4';
+    if (WIDEBODY_SET.has(raw) || WIDEBODY_SET.has(t) || /^(B77|B78|B76|A35|A33)/.test(t)) return 'widebody';
+
+    // Explicit Embraer E-Jet family (E170, E175 / E75L / E75S / EJ75, E190, E195, E290, E295) -> underwing narrowbody jet!
+    if (/^(E170|E175|EJ75|E75L|E75S|E75|E190|E195|EJ90|EJ95|E290|E295|ERJ17|ERJ19|EMBRAER17|EMBRAER19)/.test(t)) {
         return 'narrowbody';
     }
-    // Kinematic fallback when feeder doesn't provide ICAO type code
-    if (speedKt < 145 && altitudeFt < 12000) return 'prop';
-    if (speedKt < 260 && altitudeFt < 20000) return 'turboprop';
-    if (altitudeFt > 36000 && speedKt > 475) return 'widebody';
+    if (/^(B73|B37M|B38M|B39M|B3XM|B75|A318|A319|A320|A321|A19N|A20N|A21N|BCS|A220|A221|A223|SU95|C919|P8)/.test(t)) {
+        return 'narrowbody';
+    }
+
+    if (BIZJET_REAR_SET.has(raw) || BIZJET_REAR_SET.has(t) || /^(CRJ|ERJ13|ERJ14|C25[A-Z]|C5[0-6]|C68|CL3|CL6|GLF|LJ[2-8]|FA[1-8])/.test(t)) {
+        return 'bizjet';
+    }
+    if (TWIN_PROP_SET.has(raw) || TWIN_PROP_SET.has(t) || /^(DH8|AT4|AT7|KINGAIR)/.test(t)) {
+        return 'turboprop';
+    }
+    if (SINGLE_PROP_SET.has(raw) || SINGLE_PROP_SET.has(t) || /^(C172|C182|C152|C206|C208|PA28|SR22|PC12|TBM)/.test(t)) {
+        return 'prop';
+    }
+
+    // Emitter category fallbacks when ICAO type code is absent
+    if (cat === 'A5') return 'widebody';
+    if (cat === 'A1') return 'prop';
+    if (cat === 'A2') return 'bizjet';
     return 'narrowbody';
 }
 

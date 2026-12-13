@@ -8,7 +8,7 @@ Zero external Python dependencies and locally bundled Three.js (`static/vendor/t
 
 ## Features
 
-- **Distortion-Free Azimuthal Sky-Dome & Top-Down Radar Map**: Projects overhead traffic in an Azimuthal Equidistant Look-Up Sky Dome (`zenith = center`, `horizon = outer ring`, zero wide-angle corner stretch at low elevations) or a linear Top-Down Radar Map (`P` key), with slant-range scaling and buffered past-time trajectory interpolation.
+- **Skylight Animation Engine & Straight Flight Paths**: Uses [`cpaczek/skylight`](https://github.com/cpaczek/skylight)'s past-time ground-space fix interpolator (`RENDER_DELAY_SEC`), real-fix polyline comet trails, route plausibility filtering, and **Flat Sky Plan** ceiling geometry by default (true straight flight paths & destination vectors, plus optional **Look-Up Sky Dome** via `P` key).
 - **Dual Aircraft Imagery Styles (`V` key)**:
   - **Skylight Luminous** (inspired by [`cpaczek/skylight`](https://github.com/cpaczek/skylight)): Altitude-graded glowing swept-wing glyphs (7 airframe classes + spinning props/rotors), tapering comet trails, curved great-circle destination arcs with miles-to-go, J2000 bright stars + constellations + naked-eye planets, collision-free hairline-leader labels, and a corner overhead spotlight banner.
   - **Photorealistic Airframe**: Shaded airline belly liveries, winglets, turbofans, blinking port/starboard/tail nav lights, 1.05 Hz anti-collision red beacon, twin-burst xenon strobes, automatic landing-light beams below 10,500 ft, and twin billowing contrails.

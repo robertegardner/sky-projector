@@ -315,8 +315,8 @@
       <div class="field">
         <label>Projection Geometry</label>
         <div class="seg">
+          <button id="proj-map" onclick="setProj({projection_mode:'map'})">Flat Sky Plan (Skylight Default)</button>
           <button id="proj-sky" onclick="setProj({projection_mode:'sky'})">Look-Up Sky Dome</button>
-          <button id="proj-map" onclick="setProj({projection_mode:'map'})">Top-Down Radar Map</button>
         </div>
       </div>
 
@@ -511,7 +511,7 @@
       const o = cfg.observer;
 
       highlightGroup(['style-skylight', 'style-photoreal'], 'style-' + (p.visual_style || 'skylight'));
-      highlightGroup(['proj-sky', 'proj-map'], 'proj-' + (p.projection_mode || 'sky'));
+      highlightGroup(['proj-map', 'proj-sky'], 'proj-' + (p.projection_mode || 'map'));
       highlightGroup(['mode-full_sky', 'mode-true_black'], 'mode-' + p.sky_mode);
       highlightGroup(['lbl-off', 'lbl-subtle', 'lbl-detailed'], 'lbl-' + p.labels);
       highlightGroup(['time-live', 'time-day', 'time-sunset', 'time-twilight', 'time-night'], 'time-' + p.time_override);

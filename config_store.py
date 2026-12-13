@@ -39,7 +39,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "projector": {
         "visual_style": "skylight",  # skylight | photoreal
-        "projection_mode": "sky",  # sky (look-up dome) | map (top-down radar)
+        "projection_mode": "map",  # map (Skylight flat ceiling plan) | sky (hemisphere dome)
         "sky_mode": "true_black",  # full_sky | true_black
         "labels": "detailed",  # off | subtle | detailed
         "north_offset_deg": 0.0,
@@ -133,7 +133,7 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     if proj.get("visual_style") not in ("skylight", "photoreal"):
         proj["visual_style"] = "skylight"
     if proj.get("projection_mode") not in ("sky", "map"):
-        proj["projection_mode"] = "sky"
+        proj["projection_mode"] = "map"
     if proj.get("sky_mode") not in ("full_sky", "true_black"):
         proj["sky_mode"] = "true_black"
     if proj.get("labels") not in ("off", "subtle", "detailed"):

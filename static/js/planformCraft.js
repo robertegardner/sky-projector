@@ -1,9 +1,10 @@
 /**
  * High-DPI distortion-free 2D planform aircraft renderer supporting TWO visual styles:
- *   1. 'skylight'  — Altitude-graded luminous swept-wing glyphs with soft radial glow,
- *                    spinning props/rotors, and bright core (inspired by cpaczek/skylight).
+ *   1. 'skylight'  — Altitude-graded luminous swept-wing glyphs with soft radial halo,
+ *                    forward-facing edge-on spinning props (rotors on helicopters), and bright core
+ *                    (built on cpaczek/skylight's glyph language without winding-rule holes).
  *   2. 'photoreal' — Shaded metallic/livery underside airframes with airline belly colors,
- *                    turbofans, flap fairings, blinking nav/beacon/strobe lights, and landing beams.
+ *                    turbofans, winglets, blinking nav/beacon/strobe lights, and landing beams.
  *
  * Local coordinate space: aircraft centered at (0, 0), nose pointing UP (-Y), wings along +/-X.
  */
@@ -12,23 +13,24 @@ import { classifyAirframe } from './aircraftFactory.js';
 import { resolveLiveryKey } from './liveries.js';
 
 export const FAMILY_SCALE = {
-    prop: 0.66,
+    glider: 0.62,
+    prop: 0.68,
     heli: 0.84,
-    bizjet: 0.84,
+    bizjet: 0.86,
     turboprop: 0.90,
     narrowbody: 1.02,
-    widebody: 1.32,
-    heavy4: 1.48,
+    widebody: 1.30,
+    heavy4: 1.46,
 };
 
-// Warm-low to cool-high altitude palette tuned for deep black & twilight ceilings
+// Skylight warm-low to cool-high altitude palette tuned to glow cleanly on black ceilings
 const ALT_COLOR_STOPS = [
-    [0, [255, 138, 61]],      // warm amber (pattern / approach)
-    [4500, [255, 198, 92]],   // gold
-    [11000, [118, 226, 196]], // luminous mint-teal
-    [21000, [110, 180, 255]], // sky blue
-    [31000, [156, 154, 255]], // periwinkle
-    [40000, [234, 238, 255]], // high-cruise ice white
+    [0, [255, 138, 61]],      // warm amber (ground / pattern)
+    [4000, [255, 198, 92]],   // gold
+    [10000, [120, 224, 196]], // luminous teal
+    [20000, [110, 178, 255]], // sky blue
+    [30000, [150, 150, 255]], // periwinkle
+    [40000, [232, 236, 255]], // high-cruise ice white
 ];
 
 const LIVERY_COLORS = {
@@ -52,7 +54,7 @@ const LIVERY_COLORS = {
 };
 
 export function altitudeToRgb(altFt = 10000, emergency = false) {
-    if (emergency) return [255, 72, 72];
+    if (emergency) return [255, 90, 71];
     const alt = Math.max(0, altFt || 0);
     if (alt <= ALT_COLOR_STOPS[0][0]) return ALT_COLOR_STOPS[0][1];
     for (let i = 1; i < ALT_COLOR_STOPS.length; i++) {
@@ -71,7 +73,7 @@ export function altitudeToRgb(altFt = 10000, emergency = false) {
 }
 
 export function rgbStr(rgb, alpha = 1) {
-    return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
+    return `rgba(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0},${alpha})`;
 }
 
 export function hexPhaseSeed(hex = '') {
@@ -89,23 +91,27 @@ export function drawPlanformAircraft(ctx, opts) {
         y,
         screenAngleRad,
         ac,
+        lockedFamily,
         baseSizePx,
-        slantScale,
+        slantScale = 1.0,
+        hoverScale = 1.0,
+        isActive = false,
         alpha = 1,
         elapsedSec = 0,
         style = 'skylight',
         nightIntensity = 1,
     } = opts;
 
-    const family = classifyAirframe(ac.aircraft_type, ac.altitude, ac.speed);
+    const family = lockedFamily || classifyAirframe(ac.aircraft_type, ac.altitude, ac.speed, ac.category);
     const emergency = ['7500', '7600', '7700'].includes(ac.squawk);
-    const rgb = altitudeToRgb(ac.altitude, emergency);
-    const s = baseSizePx * (FAMILY_SCALE[family] || 1.0) * slantScale;
+    const baseRgb = altitudeToRgb(ac.altitude, emergency);
+    const rgb = (!emergency && isActive) ? [255, 255, 255] : baseRgb;
+    const s = baseSizePx * (FAMILY_SCALE[family] || 1.0) * slantScale * hoverScale;
     const seed = hexPhaseSeed(ac.hex);
 
     ctx.save();
     ctx.translate(x, y);
-    // Rotate so local -Y points along screenAngleRad
+    // Rotate so local -Y (aircraft nose) points along screenAngleRad
     ctx.rotate(screenAngleRad + Math.PI / 2);
 
     if (style === 'photoreal') {
@@ -121,53 +127,62 @@ export function drawPlanformAircraft(ctx, opts) {
 // ── Style 1: Skylight Luminous Silhouette ─────────────────────────────────────
 
 function drawSkylightLuminousCraft(ctx, family, s, rgb, alpha, t, seed) {
-    // Soft ambient glow halo
-    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 1.75);
-    halo.addColorStop(0, rgbStr(rgb, 0.20 * alpha));
-    halo.addColorStop(0.55, rgbStr(rgb, 0.06 * alpha));
+    // Soft restrained halo (matches cpaczek/skylight renderer.ts)
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 1.7);
+    halo.addColorStop(0, rgbStr(rgb, 0.17 * alpha));
+    halo.addColorStop(0.55, rgbStr(rgb, 0.05 * alpha));
     halo.addColorStop(1, rgbStr(rgb, 0));
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(0, 0, s * 1.75, 0, Math.PI * 2);
+    ctx.arc(0, 0, s * 1.7, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.shadowColor = rgbStr(rgb, 0.85 * alpha);
-    ctx.shadowBlur = s * 0.65;
-    ctx.fillStyle = rgbStr(rgb, Math.min(1, alpha * 1.05));
+    ctx.shadowBlur = s * 0.68;
+    const fillCol = rgbStr(rgb, Math.min(1, alpha * 1.06));
+    ctx.fillStyle = fillCol;
 
     if (family === 'widebody') {
-        traceSweptJet(ctx, s, { fw: 0.21, nose: -1.16, tail: 1.06, span: 1.16, sweep: 0.52, engines: [0.44] });
-        ctx.fill();
+        fillJetSilhouette(ctx, s, fillCol, {
+            fw: 0.22, nose: -1.16, tail: 1.06, span: 1.16, sweep: 0.52, engines: [0.44],
+        });
         drawBrightCore(ctx, s, alpha, 0.10);
     } else if (family === 'heavy4') {
-        traceSweptJet(ctx, s, { fw: 0.23, nose: -1.22, tail: 1.10, span: 1.22, sweep: 0.55, engines: [0.36, 0.72] });
-        ctx.fill();
+        fillJetSilhouette(ctx, s, fillCol, {
+            fw: 0.23, nose: -1.22, tail: 1.10, span: 1.22, sweep: 0.54, engines: [0.36, 0.72],
+        });
         drawBrightCore(ctx, s, alpha, 0.105);
     } else if (family === 'bizjet') {
-        traceBizjet(ctx, s);
-        ctx.fill();
+        fillJetSilhouette(ctx, s, fillCol, {
+            fw: 0.175, nose: -1.03, tail: 0.96, span: 0.98, sweep: 0.44, engines: [], rearEngines: true,
+        });
         drawBrightCore(ctx, s, alpha, 0.085);
     } else if (family === 'turboprop') {
-        traceSweptJet(ctx, s, { fw: 0.19, nose: -1.0, tail: 0.96, span: 1.06, sweep: 0.16, engines: [] });
-        ctx.fill();
+        fillTurbopropSilhouette(ctx, s, fillCol);
         ctx.shadowBlur = 0;
-        drawSpinningProp(ctx, -0.48 * s, 0.14 * s, 0.26 * s, rgb, alpha, t * 9 + seed, 4);
-        drawSpinningProp(ctx, 0.48 * s, 0.14 * s, 0.26 * s, rgb, alpha, -t * 9 + seed, 4);
+        // Edge-on forward-facing propellers at front of BOTH wing nacelles (never helicopter circles!)
+        drawForwardProp(ctx, -0.46 * s, -0.26 * s, 0.24 * s, rgb, alpha, t * 14 + seed);
+        drawForwardProp(ctx, 0.46 * s, -0.26 * s, 0.24 * s, rgb, alpha, -t * 14 + seed + 1.1);
         drawBrightCore(ctx, s, alpha, 0.085);
     } else if (family === 'prop') {
-        traceLightGa(ctx, s);
-        ctx.fill();
+        fillLightGaSilhouette(ctx, s, fillCol);
         ctx.shadowBlur = 0;
-        drawSpinningProp(ctx, 0, -0.94 * s, 0.34 * s, rgb, alpha, t * 12 + seed, 3);
+        // Single nose-mounted forward-facing edge-on propeller
+        drawForwardProp(ctx, 0, -0.92 * s, 0.30 * s, rgb, alpha, t * 17 + seed);
+    } else if (family === 'glider') {
+        fillGliderSilhouette(ctx, s, fillCol);
+        drawBrightCore(ctx, s, alpha, 0.07);
     } else if (family === 'heli') {
-        traceHelicopter(ctx, s);
-        ctx.fill();
+        fillHelicopterSilhouette(ctx, s, fillCol);
         ctx.shadowBlur = 0;
-        drawSpinningProp(ctx, 0.05 * s, 1.16 * s, 0.22 * s, rgb, alpha, t * 17 + seed, 2);
+        // Vertical side-mounted tail rotor + horizontal overhead main rotor
+        drawSideTailRotor(ctx, 0.08 * s, 1.11 * s, 0.17 * s, rgb, alpha, t * 20 + seed);
         drawHeliMainRotor(ctx, s, rgb, alpha, t * 6.5 + seed);
     } else {
-        traceSweptJet(ctx, s, { fw: 0.19, nose: -1.06, tail: 0.98, span: 1.05, sweep: 0.50, engines: [0.44] });
-        ctx.fill();
+        // 'narrowbody' / airliner default (B737, A320, E175/E75L/EJ75, A220, etc.)
+        fillJetSilhouette(ctx, s, fillCol, {
+            fw: 0.20, nose: -1.06, tail: 0.98, span: 1.05, sweep: 0.50, engines: [0.44],
+        });
         drawBrightCore(ctx, s, alpha, 0.095);
     }
 }
@@ -183,7 +198,7 @@ function drawPhotorealCraft(ctx, family, ac, s, alpha, t, seed, nightIntensity) 
     ctx.globalAlpha = alpha;
 
     // 1. Approach / departure twin landing-light beams below 10,500 ft
-    if (altFt < 10500 && family !== 'heli') {
+    if (altFt < 10500 && family !== 'heli' && family !== 'glider') {
         const beamStrength = Math.min(1, Math.max(0.25, (10500 - altFt) / 3500)) * (0.45 + 0.55 * nightIntensity);
         for (const side of [-1, 1]) {
             const bx = side * 0.16 * s;
@@ -203,7 +218,6 @@ function drawPhotorealCraft(ctx, family, ac, s, alpha, t, seed, nightIntensity) 
         }
     }
 
-    // Subtle soft drop-glow so dark liveries pop cleanly on dark ceilings
     ctx.shadowColor = 'rgba(180, 210, 255, 0.25)';
     ctx.shadowBlur = s * 0.35;
 
@@ -212,40 +226,43 @@ function drawPhotorealCraft(ctx, family, ac, s, alpha, t, seed, nightIntensity) 
     let tailY = 0.98 * s;
 
     if (family === 'heli') {
-        wingtipX = 0.42 * s;
-        wingtipY = -0.1 * s;
+        wingtipX = 0.36 * s;
+        wingtipY = -0.12 * s;
         tailY = 1.18 * s;
-        ctx.fillStyle = pal.belly;
-        traceHelicopter(ctx, s);
-        ctx.fill();
+        fillHelicopterSilhouette(ctx, s, pal.belly);
         ctx.shadowBlur = 0;
         drawHeliMainRotor(ctx, s, [220, 232, 248], alpha, t * 7.0 + seed);
-        drawSpinningProp(ctx, 0.05 * s, 1.16 * s, 0.22 * s, [220, 232, 248], alpha, t * 18 + seed, 2);
+        drawSideTailRotor(ctx, 0.08 * s, 1.11 * s, 0.17 * s, [220, 232, 248], alpha, t * 20 + seed);
+    } else if (family === 'glider') {
+        wingtipX = 1.52 * s;
+        wingtipY = 0.02 * s;
+        tailY = 0.78 * s;
+        fillGliderSilhouette(ctx, s, pal.body);
     } else if (family === 'prop') {
         wingtipX = 1.0 * s;
         wingtipY = -0.10 * s;
         tailY = 0.86 * s;
         drawShadedAirlinerParts(ctx, s, pal, {
-            fw: 0.20, nose: -0.88, tail: 0.86, span: 1.0, sweep: -0.08, straight: true, engines: [],
+            fw: 0.20, nose: -0.90, tail: 0.86, span: 1.0, sweep: -0.08, straight: true, engines: [],
         });
         ctx.shadowBlur = 0;
-        drawSpinningProp(ctx, 0, -0.95 * s, 0.34 * s, [226, 234, 248], alpha, t * 13 + seed, 3);
+        drawForwardProp(ctx, 0, -0.93 * s, 0.30 * s, [226, 234, 248], alpha, t * 17 + seed);
     } else if (family === 'turboprop') {
         wingtipX = 1.06 * s;
-        wingtipY = 0.22 * s;
+        wingtipY = 0.16 * s;
         tailY = 0.96 * s;
         drawShadedAirlinerParts(ctx, s, pal, {
-            fw: 0.20, nose: -1.0, tail: 0.96, span: 1.06, sweep: 0.16, straight: true, engines: [0.48],
+            fw: 0.20, nose: -1.0, tail: 0.96, span: 1.06, sweep: 0.14, straight: true, turbopropNacelles: true, engines: [],
         });
         ctx.shadowBlur = 0;
-        drawSpinningProp(ctx, -0.48 * s, 0.02 * s, 0.26 * s, [226, 234, 248], alpha, t * 10 + seed, 4);
-        drawSpinningProp(ctx, 0.48 * s, 0.02 * s, 0.26 * s, [226, 234, 248], alpha, -t * 10 + seed, 4);
+        drawForwardProp(ctx, -0.46 * s, -0.26 * s, 0.24 * s, [226, 234, 248], alpha, t * 14 + seed);
+        drawForwardProp(ctx, 0.46 * s, -0.26 * s, 0.24 * s, [226, 234, 248], alpha, -t * 14 + seed + 1.1);
     } else if (family === 'bizjet') {
         wingtipX = 0.98 * s;
         wingtipY = 0.44 * s;
         tailY = 0.96 * s;
         drawShadedAirlinerParts(ctx, s, pal, {
-            fw: 0.17, nose: -1.02, tail: 0.96, span: 0.98, sweep: 0.42, rearEngines: true, engines: [],
+            fw: 0.175, nose: -1.03, tail: 0.96, span: 0.98, sweep: 0.44, rearEngines: true, engines: [],
         });
     } else if (family === 'widebody') {
         wingtipX = 1.16 * s;
@@ -256,62 +273,284 @@ function drawPhotorealCraft(ctx, family, ac, s, alpha, t, seed, nightIntensity) 
         });
     } else if (family === 'heavy4') {
         wingtipX = 1.22 * s;
-        wingtipY = 0.56 * s;
+        wingtipY = 0.54 * s;
         tailY = 1.12 * s;
         drawShadedAirlinerParts(ctx, s, pal, {
-            fw: 0.24, nose: -1.22, tail: 1.12, span: 1.22, sweep: 0.55, engines: [0.36, 0.72],
+            fw: 0.23, nose: -1.22, tail: 1.12, span: 1.22, sweep: 0.54, engines: [0.36, 0.72],
         });
     } else {
         drawShadedAirlinerParts(ctx, s, pal, {
-            fw: 0.19, nose: -1.06, tail: 0.98, span: 1.05, sweep: 0.50, engines: [0.44],
+            fw: 0.20, nose: -1.06, tail: 0.98, span: 1.05, sweep: 0.50, engines: [0.44],
         });
     }
 
     ctx.shadowBlur = 0;
 
     // 2. Realistic Aviation Navigation, Beacon & Twin-Burst Strobe Lights
-    const lightBoost = 0.65 + 0.55 * nightIntensity;
-    const phaseT = t + (seed / (Math.PI * 2)) * 2.3;
+    if (family !== 'glider') {
+        const lightBoost = 0.65 + 0.55 * nightIntensity;
+        const phaseT = t + (seed / (Math.PI * 2)) * 2.3;
 
-    // Port (left, -X) RED & Starboard (right, +X) GREEN steady nav lights + Aft WHITE
-    drawLightDot(ctx, -wingtipX, wingtipY, s * 0.16, [255, 36, 48], 0.92 * lightBoost);
-    drawLightDot(ctx, wingtipX, wingtipY, s * 0.16, [0, 255, 115], 0.92 * lightBoost);
-    drawLightDot(ctx, 0, tailY, s * 0.13, [245, 248, 255], 0.78 * lightBoost);
+        // Port (-X) RED & Starboard (+X) GREEN steady nav lights + Aft WHITE
+        drawLightDot(ctx, -wingtipX, wingtipY, s * 0.16, [255, 36, 48], 0.92 * lightBoost);
+        drawLightDot(ctx, wingtipX, wingtipY, s * 0.16, [0, 255, 115], 0.92 * lightBoost);
+        drawLightDot(ctx, 0, tailY, s * 0.13, [245, 248, 255], 0.78 * lightBoost);
 
-    // Belly anti-collision RED beacon (1.05s period)
-    const bCycle = phaseT % 1.05;
-    if (bCycle < 0.16) {
-        const bPulse = Math.sin((bCycle / 0.16) * Math.PI);
-        drawLightDot(ctx, 0, 0.06 * s, s * 0.34, [255, 26, 38], bPulse * lightBoost);
-    }
+        // Belly anti-collision RED beacon (1.05s period)
+        const bCycle = phaseT % 1.05;
+        if (bCycle < 0.16) {
+            const bPulse = Math.sin((bCycle / 0.16) * Math.PI);
+            drawLightDot(ctx, 0, 0.06 * s, s * 0.34, [255, 26, 38], bPulse * lightBoost);
+        }
 
-    // Wingtip double-flash xenon WHITE strobes (1.45s period)
-    const sCycle = (phaseT + 0.42) % 1.45;
-    const strobeOn = sCycle < 0.075 ? 1.0 : (sCycle > 0.19 && sCycle < 0.265 ? 0.92 : 0.0);
-    if (strobeOn > 0) {
-        drawLightDot(ctx, -wingtipX, wingtipY, s * 0.42, [255, 255, 255], strobeOn * lightBoost);
-        drawLightDot(ctx, wingtipX, wingtipY, s * 0.42, [255, 255, 255], strobeOn * lightBoost);
+        // Wingtip double-flash xenon WHITE strobes (1.45s period)
+        const sCycle = (phaseT + 0.42) % 1.45;
+        const strobeOn = sCycle < 0.075 ? 1.0 : (sCycle > 0.19 && sCycle < 0.265 ? 0.92 : 0.0);
+        if (strobeOn > 0) {
+            drawLightDot(ctx, -wingtipX, wingtipY, s * 0.42, [255, 255, 255], strobeOn * lightBoost);
+            drawLightDot(ctx, wingtipX, wingtipY, s * 0.42, [255, 255, 255], strobeOn * lightBoost);
+        }
     }
 
     ctx.restore();
 }
 
-function drawShadedAirlinerParts(ctx, s, pal, o) {
-    // Swept main wings with metallic leading edge
-    ctx.fillStyle = pal.wing;
+// ── Separate Solid Part Fills (Zero Winding-Rule Cancellation Holes!) ─────────
+
+function fillJetSilhouette(ctx, s, fillCol, o) {
+    ctx.fillStyle = fillCol;
+
+    // 1. Main swept wings
     ctx.beginPath();
-    ctx.moveTo(-0.08 * s, -0.06 * s);
-    ctx.lineTo(-o.span * s, o.sweep * s);
-    ctx.lineTo(-(o.span - 0.08) * s, (o.sweep + 0.10) * s);
-    ctx.lineTo(-0.08 * s, 0.30 * s);
-    ctx.lineTo(0.08 * s, 0.30 * s);
-    ctx.lineTo((o.span - 0.08) * s, (o.sweep + 0.10) * s);
+    ctx.moveTo(-0.08 * s, -0.05 * s);
+    ctx.lineTo(0.08 * s, -0.05 * s);
     ctx.lineTo(o.span * s, o.sweep * s);
-    ctx.lineTo(0.08 * s, -0.06 * s);
+    ctx.lineTo((o.span - 0.09) * s, (o.sweep + 0.08) * s);
+    ctx.lineTo(0.08 * s, 0.28 * s);
+    ctx.lineTo(-0.08 * s, 0.28 * s);
+    ctx.lineTo(-(o.span - 0.09) * s, (o.sweep + 0.08) * s);
+    ctx.lineTo(-o.span * s, o.sweep * s);
     ctx.closePath();
     ctx.fill();
 
-    // Accent winglets at wingtips
+    // 2. Horizontal tailplane
+    const ty = o.tail - 0.25;
+    ctx.beginPath();
+    ctx.moveTo(-0.07 * s, ty * s);
+    ctx.lineTo(0.07 * s, ty * s);
+    ctx.lineTo(0.43 * s, (ty + 0.22) * s);
+    ctx.lineTo(0.36 * s, (ty + 0.28) * s);
+    ctx.lineTo(0.07 * s, (ty + 0.13) * s);
+    ctx.lineTo(-0.07 * s, (ty + 0.13) * s);
+    ctx.lineTo(-0.36 * s, (ty + 0.28) * s);
+    ctx.lineTo(-0.43 * s, (ty + 0.22) * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Symmetric underwing turbofan nacelles (protruding forward ahead of wing leading edge)
+    for (const ex of o.engines || []) {
+        for (const sign of [-1, 1]) {
+            const ey = (0.04 + ex * 0.36) * s;
+            ctx.beginPath();
+            ctx.ellipse(sign * ex * s, ey, 0.068 * s, 0.145 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // 4. Symmetric rear fuselage-mounted nacelles (CRJ / ERJ-145 / Citation / Gulfstream)
+    if (o.rearEngines) {
+        for (const sign of [-1, 1]) {
+            ctx.beginPath();
+            ctx.ellipse(sign * 0.175 * s, 0.50 * s, 0.058 * s, 0.125 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // 5. Pointed radome nose + cylindrical fuselage + tapered tailcone
+    const halfW = (o.fw * s) / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, o.nose * s);
+    ctx.quadraticCurveTo(halfW, (o.nose + 0.20) * s, halfW, (o.nose + 0.34) * s);
+    ctx.lineTo(halfW, (o.tail - 0.26) * s);
+    ctx.quadraticCurveTo(halfW * 0.55, o.tail * s, 0, o.tail * s);
+    ctx.quadraticCurveTo(-halfW * 0.55, o.tail * s, -halfW, (o.tail - 0.26) * s);
+    ctx.lineTo(-halfW, (o.nose + 0.34) * s);
+    ctx.quadraticCurveTo(-halfW, (o.nose + 0.20) * s, 0, o.nose * s);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function fillTurbopropSilhouette(ctx, s, fillCol) {
+    ctx.fillStyle = fillCol;
+
+    // Straight high-aspect-ratio wings (Dash-8 / ATR / King Air)
+    ctx.beginPath();
+    ctx.moveTo(-0.10 * s, -0.14 * s);
+    ctx.lineTo(0.10 * s, -0.14 * s);
+    ctx.lineTo(1.06 * s, -0.02 * s);
+    ctx.lineTo(1.06 * s, 0.12 * s);
+    ctx.lineTo(0.10 * s, 0.10 * s);
+    ctx.lineTo(-0.10 * s, 0.10 * s);
+    ctx.lineTo(-1.06 * s, 0.12 * s);
+    ctx.lineTo(-1.06 * s, -0.02 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Twin forward-jutting turboprop engine nacelles + nose spinner cones
+    for (const sign of [-1, 1]) {
+        const nx = sign * 0.46 * s;
+        ctx.beginPath();
+        ctx.moveTo(nx, -0.28 * s);
+        ctx.quadraticCurveTo(nx + 0.065 * s, -0.20 * s, nx + 0.065 * s, -0.12 * s);
+        ctx.lineTo(nx + 0.055 * s, 0.14 * s);
+        ctx.lineTo(nx - 0.055 * s, 0.14 * s);
+        ctx.lineTo(nx - 0.065 * s, -0.12 * s);
+        ctx.quadraticCurveTo(nx - 0.065 * s, -0.20 * s, nx, -0.28 * s);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    // T-tail stabilizer
+    ctx.beginPath();
+    ctx.moveTo(-0.07 * s, 0.72 * s);
+    ctx.lineTo(0.07 * s, 0.72 * s);
+    ctx.lineTo(0.40 * s, 0.82 * s);
+    ctx.lineTo(0.38 * s, 0.92 * s);
+    ctx.lineTo(-0.38 * s, 0.92 * s);
+    ctx.lineTo(-0.40 * s, 0.82 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fuselage
+    const halfW = 0.095 * s;
+    ctx.beginPath();
+    ctx.moveTo(0, -0.98 * s);
+    ctx.quadraticCurveTo(halfW, -0.80 * s, halfW, -0.66 * s);
+    ctx.lineTo(halfW, 0.72 * s);
+    ctx.quadraticCurveTo(halfW * 0.5, 0.96 * s, 0, 0.96 * s);
+    ctx.quadraticCurveTo(-halfW * 0.5, 0.96 * s, -halfW, 0.72 * s);
+    ctx.lineTo(-halfW, -0.66 * s);
+    ctx.quadraticCurveTo(-halfW, -0.80 * s, 0, -0.98 * s);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function fillLightGaSilhouette(ctx, s, fillCol) {
+    ctx.fillStyle = fillCol;
+
+    // Straight wings
+    ctx.beginPath();
+    ctx.moveTo(-1.0 * s, -0.22 * s);
+    ctx.lineTo(1.0 * s, -0.22 * s);
+    ctx.lineTo(1.0 * s, -0.02 * s);
+    ctx.lineTo(-1.0 * s, -0.02 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tailplane
+    ctx.beginPath();
+    ctx.moveTo(-0.08 * s, 0.60 * s);
+    ctx.lineTo(0.08 * s, 0.60 * s);
+    ctx.lineTo(0.41 * s, 0.76 * s);
+    ctx.lineTo(0.41 * s, 0.86 * s);
+    ctx.lineTo(-0.41 * s, 0.86 * s);
+    ctx.lineTo(-0.41 * s, 0.76 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fuselage + nose spinner cone
+    ctx.beginPath();
+    ctx.moveTo(0, -0.94 * s);
+    ctx.quadraticCurveTo(0.11 * s, -0.78 * s, 0.11 * s, -0.58 * s);
+    ctx.lineTo(0.09 * s, 0.68 * s);
+    ctx.quadraticCurveTo(0.05 * s, 0.88 * s, 0, 0.88 * s);
+    ctx.quadraticCurveTo(-0.05 * s, 0.88 * s, -0.09 * s, 0.68 * s);
+    ctx.lineTo(-0.11 * s, -0.58 * s);
+    ctx.quadraticCurveTo(-0.11 * s, -0.78 * s, 0, -0.94 * s);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function fillGliderSilhouette(ctx, s, fillCol) {
+    ctx.fillStyle = fillCol;
+    // Long slender high-aspect-ratio sailplane wings
+    ctx.beginPath();
+    ctx.moveTo(-0.07 * s, -0.18 * s);
+    ctx.lineTo(0.07 * s, -0.18 * s);
+    ctx.lineTo(1.55 * s, -0.02 * s);
+    ctx.lineTo(1.55 * s, 0.05 * s);
+    ctx.lineTo(-1.55 * s, 0.05 * s);
+    ctx.lineTo(-1.55 * s, -0.02 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // T-tail
+    ctx.beginPath();
+    ctx.moveTo(-0.38 * s, 0.72 * s);
+    ctx.lineTo(0.38 * s, 0.72 * s);
+    ctx.lineTo(0.38 * s, 0.80 * s);
+    ctx.lineTo(-0.38 * s, 0.80 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Slender pod fuselage
+    ctx.beginPath();
+    ctx.roundRect(-0.07 * s, -0.92 * s, 0.14 * s, 1.72 * s, 0.07 * s);
+    ctx.fill();
+}
+
+function fillHelicopterSilhouette(ctx, s, fillCol) {
+    ctx.fillStyle = fillCol;
+    // Teardrop cabin
+    ctx.beginPath();
+    ctx.ellipse(0, -0.15 * s, 0.33 * s, 0.54 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tail boom
+    ctx.beginPath();
+    ctx.moveTo(-0.065 * s, 0.28 * s);
+    ctx.lineTo(0.065 * s, 0.28 * s);
+    ctx.lineTo(0.045 * s, 1.14 * s);
+    ctx.lineTo(-0.045 * s, 1.14 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Left horizontal stabilizer fin
+    ctx.beginPath();
+    ctx.moveTo(-0.045 * s, 0.98 * s);
+    ctx.lineTo(-0.22 * s, 1.16 * s);
+    ctx.lineTo(-0.045 * s, 1.20 * s);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function drawShadedAirlinerParts(ctx, s, pal, o) {
+    // Swept or straight main wings
+    ctx.fillStyle = pal.wing;
+    ctx.beginPath();
+    if (o.turbopropNacelles) {
+        ctx.moveTo(-0.10 * s, -0.14 * s);
+        ctx.lineTo(0.10 * s, -0.14 * s);
+        ctx.lineTo(o.span * s, -0.02 * s);
+        ctx.lineTo(o.span * s, 0.12 * s);
+        ctx.lineTo(0.10 * s, 0.10 * s);
+        ctx.lineTo(-0.10 * s, 0.10 * s);
+        ctx.lineTo(-o.span * s, 0.12 * s);
+        ctx.lineTo(-o.span * s, -0.02 * s);
+    } else {
+        ctx.moveTo(-0.08 * s, -0.06 * s);
+        ctx.lineTo(0.08 * s, -0.06 * s);
+        ctx.lineTo(o.span * s, o.sweep * s);
+        ctx.lineTo((o.span - 0.08) * s, (o.sweep + 0.10) * s);
+        ctx.lineTo(0.08 * s, 0.30 * s);
+        ctx.lineTo(-0.08 * s, 0.30 * s);
+        ctx.lineTo(-(o.span - 0.08) * s, (o.sweep + 0.10) * s);
+        ctx.lineTo(-o.span * s, o.sweep * s);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Accent winglets at wingtips on swept jets
     if (!o.straight) {
         ctx.fillStyle = pal.accent;
         for (const sign of [-1, 1]) {
@@ -321,46 +560,56 @@ function drawShadedAirlinerParts(ctx, s, pal, o) {
         }
     }
 
+    // Turboprop forward-jutting nacelles
+    if (o.turbopropNacelles) {
+        for (const sign of [-1, 1]) {
+            const nx = sign * 0.46 * s;
+            ctx.fillStyle = pal.tail;
+            ctx.beginPath();
+            ctx.roundRect(nx - 0.06 * s, -0.25 * s, 0.12 * s, 0.39 * s, 0.05 * s);
+            ctx.fill();
+        }
+    }
+
     // Underwing turbofan nacelles
     for (const ex of o.engines || []) {
         for (const sign of [-1, 1]) {
-            const ey = (0.12 + ex * 0.26) * s;
+            const ey = (0.06 + ex * 0.34) * s;
             ctx.fillStyle = pal.tail;
             ctx.beginPath();
             ctx.roundRect(sign * ex * s - 0.065 * s, ey - 0.14 * s, 0.13 * s, 0.26 * s, 0.05 * s);
             ctx.fill();
-            // Metallic intake ring
             ctx.fillStyle = '#e2e8f0';
             ctx.fillRect(sign * ex * s - 0.055 * s, ey - 0.14 * s, 0.11 * s, 0.035 * s);
         }
     }
 
-    // Rear fuselage-mounted engines for bizjets / CRJs
+    // Symmetric rear fuselage-mounted engines for bizjets / CRJs / ERJs
     if (o.rearEngines) {
         for (const sign of [-1, 1]) {
             ctx.fillStyle = pal.tail;
             ctx.beginPath();
-            ctx.roundRect(sign * 0.17 * s - 0.045 * s, 0.44 * s, 0.09 * s, 0.20 * s, 0.04 * s);
+            ctx.roundRect(sign * 0.175 * s - 0.05 * s, 0.42 * s, 0.10 * s, 0.21 * s, 0.045 * s);
             ctx.fill();
         }
     }
 
-    // Tailplane (horizontal stabilizer) in airline tail color
+    // Tailplane (horizontal stabilizer)
     const ty = o.tail - 0.26;
     ctx.fillStyle = pal.tail;
     ctx.beginPath();
     ctx.moveTo(-0.07 * s, ty * s);
-    ctx.lineTo(-0.44 * s, (ty + 0.22) * s);
-    ctx.lineTo(-0.38 * s, (ty + 0.28) * s);
-    ctx.lineTo(-0.07 * s, (ty + 0.14) * s);
-    ctx.lineTo(0.07 * s, (ty + 0.14) * s);
-    ctx.lineTo(0.38 * s, (ty + 0.28) * s);
-    ctx.lineTo(0.44 * s, (ty + 0.22) * s);
     ctx.lineTo(0.07 * s, ty * s);
+    ctx.lineTo(0.44 * s, (ty + 0.22) * s);
+    ctx.lineTo(0.38 * s, (ty + 0.28) * s);
+    ctx.lineTo(0.07 * s, (ty + 0.14) * s);
+    ctx.lineTo(-0.07 * s, (ty + 0.14) * s);
+    ctx.lineTo(-0.38 * s, (ty + 0.28) * s);
+    ctx.lineTo(-0.44 * s, (ty + 0.22) * s);
     ctx.closePath();
     ctx.fill();
 
-    // 3D cylindrical shaded fuselage (tapered nose & tailcone)
+    // 3D cylindrical shaded fuselage
     const halfW = (o.fw * s) * 0.5;
     const fusGrad = ctx.createLinearGradient(-halfW, 0, halfW, 0);
     fusGrad.addColorStop(0.0, pal.belly);
@@ -382,7 +631,6 @@ function drawShadedAirlinerParts(ctx, s, pal, o) {
     ctx.fill();
 
     // Cockpit wrap windshield
-    ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.arc(0, (o.nose + 0.18) * s, halfW * 0.58, Math.PI * 1.12, Math.PI * 1.88);
     ctx.lineWidth = Math.max(1.2, s * 0.045);
@@ -390,139 +638,90 @@ function drawShadedAirlinerParts(ctx, s, pal, o) {
     ctx.stroke();
 }
 
-function drawLightDot(ctx, x, y, radius, rgb, alpha) {
-    if (alpha <= 0.01) return;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    g.addColorStop(0.0, `rgba(255,255,255,${Math.min(1, alpha)})`);
-    g.addColorStop(0.28, rgbStr(rgb, Math.min(1, alpha * 0.92)));
-    g.addColorStop(1.0, rgbStr(rgb, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
-}
+// ── Fixed-Wing Forward-Facing Edge-On Propeller vs. Helicopter Rotors ─────────
 
-// ── Shared Vector Airframe Path Helpers ───────────────────────────────────────
-
-function traceSweptJet(ctx, s, o) {
-    const halfW = (o.fw * s) / 2;
-    ctx.beginPath();
-    // Sculpted pointed nose + fuselage + tapered tail
-    ctx.moveTo(0, o.nose * s);
-    ctx.quadraticCurveTo(halfW, (o.nose + 0.20) * s, halfW, (o.nose + 0.34) * s);
-    ctx.lineTo(halfW, (o.tail - 0.26) * s);
-    ctx.quadraticCurveTo(halfW * 0.5, o.tail * s, 0, o.tail * s);
-    ctx.quadraticCurveTo(-halfW * 0.5, o.tail * s, -halfW, (o.tail - 0.26) * s);
-    ctx.lineTo(-halfW, (o.nose + 0.34) * s);
-    ctx.quadraticCurveTo(-halfW, (o.nose + 0.20) * s, 0, o.nose * s);
-    ctx.closePath();
-
-    // Swept wings
-    ctx.moveTo(-0.08 * s, -0.04 * s);
-    ctx.lineTo(-o.span * s, o.sweep * s);
-    ctx.lineTo(-(o.span - 0.09) * s, (o.sweep + 0.07) * s);
-    ctx.lineTo(-0.08 * s, 0.29 * s);
-    ctx.lineTo(0.08 * s, 0.29 * s);
-    ctx.lineTo((o.span - 0.09) * s, (o.sweep + 0.07) * s);
-    ctx.lineTo(o.span * s, o.sweep * s);
-    ctx.lineTo(0.08 * s, -0.04 * s);
-    ctx.closePath();
-
-    // Tailplane
-    const ty = o.tail - 0.24;
-    ctx.moveTo(-0.07 * s, ty * s);
-    ctx.lineTo(-0.43 * s, (ty + 0.22) * s);
-    ctx.lineTo(-0.36 * s, (ty + 0.27) * s);
-    ctx.lineTo(-0.07 * s, (ty + 0.12) * s);
-    ctx.lineTo(0.07 * s, (ty + 0.12) * s);
-    ctx.lineTo(0.36 * s, (ty + 0.27) * s);
-    ctx.lineTo(0.43 * s, (ty + 0.22) * s);
-    ctx.lineTo(0.07 * s, ty * s);
-    ctx.closePath();
-
-    // Engine nacelles
-    for (const ex of o.engines || []) {
-        for (const sign of [-1, 1]) {
-            const ey = (0.14 + ex * 0.22) * s;
-            ctx.moveTo(sign * ex * s + 0.065 * s, ey);
-            ctx.ellipse(sign * ex * s, ey, 0.065 * s, 0.125 * s, 0, 0, Math.PI * 2);
-        }
-    }
-}
-
-function traceBizjet(ctx, s) {
-    traceSweptJet(ctx, s, { fw: 0.17, nose: -1.02, tail: 0.96, span: 0.98, sweep: 0.44, engines: [] });
-    for (const sign of [-1, 1]) {
-        ctx.moveTo(sign * 0.16 * s + 0.05 * s, 0.52 * s);
-        ctx.ellipse(sign * 0.16 * s, 0.52 * s, 0.05 * s, 0.11 * s, 0, 0, Math.PI * 2);
-    }
-}
-
-function traceLightGa(ctx, s) {
-    ctx.beginPath();
-    ctx.roundRect(-0.105 * s, -0.86 * s, 0.21 * s, 1.72 * s, 0.105 * s);
-    // Straight high wings
-    ctx.moveTo(-0.10 * s, -0.32 * s);
-    ctx.lineTo(-1.0 * s, -0.18 * s);
-    ctx.lineTo(-1.0 * s, -0.02 * s);
-    ctx.lineTo(-0.10 * s, -0.08 * s);
-    ctx.lineTo(0.10 * s, -0.08 * s);
-    ctx.lineTo(1.0 * s, -0.02 * s);
-    ctx.lineTo(1.0 * s, -0.18 * s);
-    ctx.lineTo(0.10 * s, -0.32 * s);
-    ctx.closePath();
-    // Tailplane
-    ctx.moveTo(-0.08 * s, 0.60 * s);
-    ctx.lineTo(-0.41 * s, 0.78 * s);
-    ctx.lineTo(-0.41 * s, 0.87 * s);
-    ctx.lineTo(-0.08 * s, 0.74 * s);
-    ctx.lineTo(0.08 * s, 0.74 * s);
-    ctx.lineTo(0.41 * s, 0.87 * s);
-    ctx.lineTo(0.41 * s, 0.78 * s);
-    ctx.lineTo(0.08 * s, 0.60 * s);
-    ctx.closePath();
-}
-
-function traceHelicopter(ctx, s) {
-    ctx.beginPath();
-    ctx.ellipse(0, -0.15 * s, 0.33 * s, 0.54 * s, 0, 0, Math.PI * 2);
-    ctx.moveTo(-0.065 * s, 0.30 * s);
-    ctx.lineTo(-0.045 * s, 1.12 * s);
-    ctx.lineTo(0.045 * s, 1.12 * s);
-    ctx.lineTo(0.065 * s, 0.30 * s);
-    ctx.closePath();
-    ctx.moveTo(-0.045 * s, 1.00 * s);
-    ctx.lineTo(-0.21 * s, 1.22 * s);
-    ctx.lineTo(-0.045 * s, 1.22 * s);
-    ctx.closePath();
-}
-
-function drawSpinningProp(ctx, cx, cy, r, rgb, alpha, angle, blades = 4) {
+/**
+ * Fixed-wing aircraft propeller viewed from below/above (planform):
+ * The propeller plane is VERTICAL facing forward (-Y), so in planform view it appears
+ * EDGE-ON as a crisp horizontal motion-blur disc perpendicular to the fuselage (+/-X)
+ * right ahead of a pointed spinner cone — NEVER a horizontal helicopter rotor circle!
+ */
+function drawForwardProp(ctx, cx, noseY, propRadius, rgb, alpha, spinPhase) {
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.fillStyle = rgbStr(rgb, 0.14 * alpha);
+    ctx.translate(cx, noseY);
+
+    const discY = -propRadius * 0.16;
+
+    // 1. Full-diameter soft motion-blur sweep bar (edge-on vertical prop plane)
+    ctx.strokeStyle = rgbStr(rgb, 0.34 * alpha);
+    ctx.lineWidth = Math.max(1.4, propRadius * 0.18);
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-propRadius, discY);
+    ctx.lineTo(propRadius, discY);
+    ctx.stroke();
+
+    // 2. Animated live blade glints sweeping laterally across the vertical prop plane
+    const b1 = Math.sin(spinPhase) * propRadius;
+    const b2 = Math.cos(spinPhase) * propRadius;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.82 * alpha})`;
+    ctx.lineWidth = Math.max(1.2, propRadius * 0.13);
+    ctx.beginPath();
+    ctx.moveTo(0, discY);
+    ctx.lineTo(b1, discY);
+    ctx.moveTo(0, discY);
+    ctx.lineTo(-b1 * 0.85, discY);
+    ctx.stroke();
 
     ctx.strokeStyle = rgbStr(rgb, 0.72 * alpha);
-    ctx.lineWidth = Math.max(1.0, r * 0.16);
-    ctx.lineCap = 'round';
-    for (let i = 0; i < blades; i++) {
-        const a = (i / blades) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        ctx.stroke();
-    }
-    ctx.fillStyle = `rgba(255,255,255,${0.75 * alpha})`;
+    ctx.lineWidth = Math.max(1.0, propRadius * 0.10);
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.14, 0, Math.PI * 2);
+    ctx.moveTo(-b2, discY);
+    ctx.lineTo(b2, discY);
+    ctx.stroke();
+
+    // 3. Forward pointed spinner cone
+    const spW = Math.max(1.3, propRadius * 0.22);
+    const spH = Math.max(1.8, propRadius * 0.34);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.90 * alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(0, discY - spH * 0.55);
+    ctx.quadraticCurveTo(spW, discY + spH * 0.15, spW * 0.85, discY + spH * 0.5);
+    ctx.lineTo(-spW * 0.85, discY + spH * 0.5);
+    ctx.quadraticCurveTo(-spW, discY + spH * 0.15, 0, discY - spH * 0.55);
+    ctx.closePath();
     ctx.fill();
+
     ctx.restore();
 }
 
+/**
+ * Helicopter side-mounted vertical tail rotor (edge-on along +/-Y beside the tail fin).
+ */
+function drawSideTailRotor(ctx, cx, cy, r, rgb, alpha, spinPhase) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = rgbStr(rgb, 0.36 * alpha);
+    ctx.lineWidth = Math.max(1.2, r * 0.22);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(0, r);
+    ctx.stroke();
+
+    const sweep = Math.sin(spinPhase) * r;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.82 * alpha})`;
+    ctx.lineWidth = Math.max(1.0, r * 0.15);
+    ctx.beginPath();
+    ctx.moveTo(0, -sweep);
+    ctx.lineTo(0, sweep);
+    ctx.stroke();
+    ctx.restore();
+}
+
+/**
+ * Helicopter overhead horizontal main rotor spinning in the X-Y canvas plane.
+ */
 function drawHeliMainRotor(ctx, s, rgb, alpha, angle) {
     const r = 1.14 * s;
     ctx.save();
@@ -550,9 +749,21 @@ function drawHeliMainRotor(ctx, s, rgb, alpha, angle) {
     ctx.restore();
 }
 
+function drawLightDot(ctx, x, y, radius, rgb, alpha) {
+    if (alpha <= 0.01) return;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    g.addColorStop(0.0, `rgba(255,255,255,${Math.min(1, alpha)})`);
+    g.addColorStop(0.28, rgbStr(rgb, Math.min(1, alpha * 0.92)));
+    g.addColorStop(1.0, rgbStr(rgb, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+}
+
 function drawBrightCore(ctx, s, alpha, frac) {
     ctx.shadowBlur = 0;
-    ctx.fillStyle = `rgba(255,255,255,${0.78 * alpha})`;
+    ctx.fillStyle = `rgba(255,255,255,${0.76 * alpha})`;
     ctx.beginPath();
     ctx.arc(0, 0, s * frac, 0, Math.PI * 2);
     ctx.fill();

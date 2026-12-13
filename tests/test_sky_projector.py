@@ -29,6 +29,8 @@ from server import SkyProjectorServer
 from telemetry import (
     SbsStore,
     TelemetryEngine,
+    clean_aircraft_type,
+    is_route_plausible,
     merge_aircraft,
     parse_dump1090_payload,
     parse_sbs_line,
@@ -156,10 +158,10 @@ class SkyProjectorTestSuite(unittest.TestCase):
             self.assertEqual(pub["projector"]["north_offset_deg"], 45.0)
             self.assertEqual(pub["projector"]["fov_deg"], 145.0)
 
-            # Invalid enum values sanitize back to Skylight Look-Up Sky Dome defaults
+            # Invalid enum values sanitize back to Skylight Flat Sky Plan defaults
             store.update({"projector": {"visual_style": "bogus", "projection_mode": "bogus"}})
             self.assertEqual(store.get()["projector"]["visual_style"], "skylight")
-            self.assertEqual(store.get()["projector"]["projection_mode"], "sky")
+            self.assertEqual(store.get()["projector"]["projection_mode"], "map")
 
             # Echoing "***" back from browser must NOT overwrite stored key
             store.update({"sources": {"matrix_api_key": MASK}, "projector": {"labels": "subtle"}})
@@ -211,13 +213,36 @@ class SkyProjectorTestSuite(unittest.TestCase):
 
         http_rows = parse_dump1090_payload({
             "aircraft": [
-                {"hex": "a01234", "flight": "UAL99 ", "lat": 37.36, "lon": -89.51, "alt_baro": 31200, "gs": 460, "track": 122, "t": "B739", "seen_pos": 0.4},
-                {"hex": "ae0001", "flight": "RCH12", "lat": 37.34, "lon": -89.53, "alt_baro": "ground", "mlat": ["lat"]},
+                {"hex": "a01234", "flight": "UAL99 ", "lat": 37.36, "lon": -89.51, "alt_baro": 31200, "gs": 460, "track": 122, "t": "B739", "category": "A3", "seen_pos": 0.4},
+                {"hex": "ae0001", "flight": "RCH12", "lat": 37.34, "lon": -89.53, "alt_baro": "ground", "type": "adsb_icao", "mlat": ["lat"]},
             ]
         })
         self.assertEqual(len(http_rows), 2)
+        self.assertEqual(http_rows[0]["category"], "A3")
         self.assertEqual(http_rows[1]["altitude"], 0)
+        self.assertEqual(http_rows[1]["aircraft_type"], "")
+        self.assertEqual(clean_aircraft_type("adsb_icao"), "")
+        self.assertEqual(clean_aircraft_type("E75L"), "E75L")
         self.assertTrue(http_rows[1]["mlat"])
+
+        # Fresher dump1090 packet with link type="adsb_icao" must NEVER overwrite Matrix Server's "E75L"
+        ej_merged = merge_aircraft(
+            {"hex": "AE0001", "aircraft_type": "E75L", "airline": "SkyWest", "pos_age": 3.0, "source": "matrix"},
+            http_rows[1],
+        )
+        self.assertEqual(ej_merged["aircraft_type"], "E75L")
+
+        # Plausible vs wrong-leg scheduled callsign route check
+        self.assertTrue(is_route_plausible({
+            "lat": 37.36, "lon": -89.51, "altitude": 33000, "heading": 45.0,
+            "origin_lat": 32.8998, "origin_lon": -97.0403,
+            "dest_lat": 42.2124, "dest_lon": -83.3534,
+        }, 37.336, -89.5353))
+        self.assertFalse(is_route_plausible({
+            "lat": 37.36, "lon": -89.51, "altitude": 6500, "heading": 225.0,
+            "origin_lat": 32.8998, "origin_lon": -97.0403,
+            "dest_lat": 42.2124, "dest_lon": -83.3534,
+        }, 37.336, -89.5353))
 
         merged = merge_aircraft(
             {"hex": "A01234", "airline": "United Airlines", "origin_iata": "ORD", "dest_iata": "IAH", "pos_age": 4.0, "source": "matrix"},

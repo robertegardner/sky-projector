@@ -18,7 +18,7 @@
   },
   "projector": {
     "visual_style": "skylight",
-    "projection_mode": "sky",
+    "projection_mode": "map",
     "sky_mode": "true_black",
     "labels": "detailed",
     "north_offset_deg": 0.0,

@@ -263,6 +263,76 @@ class SbsTcpReader:
                 time.sleep(4.0)
 
 
+_LINK_SOURCE_TYPES = frozenset({
+    "adsb_icao",
+    "adsb_icao_nt",
+    "adsr_icao",
+    "tisb_icao",
+    "adsb_other",
+    "adsr_other",
+    "tisb_other",
+    "tisb_trackfile",
+    "mlat",
+    "mode_s",
+    "mode_ac",
+    "other",
+    "unknown",
+})
+
+
+def _angle_diff_deg(a: float, b: float) -> float:
+    return abs((((a - b) % 360.0) + 540.0) % 360.0 - 180.0)
+
+
+def _cross_track_miles(lat: float, lon: float, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r_mi = 3958.8
+    d13 = haversine_miles(lat1, lon1, lat, lon) / r_mi
+    th13 = math.radians(bearing_deg(lat1, lon1, lat, lon))
+    th12 = math.radians(bearing_deg(lat1, lon1, lat2, lon2))
+    return abs(math.asin(max(-1.0, min(1.0, math.sin(d13) * math.sin(th13 - th12)))) * r_mi)
+
+
+def is_route_plausible(ac: dict[str, Any], obs_lat: float, obs_lon: float) -> bool:
+    """Reject wrong-leg scheduled callsign routes (ported from cpaczek/skylight routePlausible)."""
+    lat = ac.get("lat")
+    lon = ac.get("lon")
+    dlat = ac.get("dest_lat")
+    dlon = ac.get("dest_lon")
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return True
+    if not isinstance(dlat, (int, float)) or not isinstance(dlon, (int, float)):
+        return True
+
+    olat = ac.get("origin_lat")
+    olon = ac.get("origin_lon")
+    has_orig = isinstance(olat, (int, float)) and isinstance(olon, (int, float))
+
+    near_dest = haversine_miles(lat, lon, float(dlat), float(dlon)) < 85.0
+    near_orig = has_orig and haversine_miles(lat, lon, float(olat), float(olon)) < 85.0
+    if not near_dest and not near_orig and has_orig:
+        if _cross_track_miles(lat, lon, float(olat), float(olon), float(dlat), float(dlon)) > 140.0:
+            return False
+
+    hdg = ac.get("heading")
+    alt = ac.get("altitude") or 20000
+    if isinstance(hdg, (int, float)) and has_orig and alt < 12000:
+        if haversine_miles(lat, lon, obs_lat, obs_lon) < 30.0:
+            dest_brg = bearing_deg(lat, lon, float(dlat), float(dlon))
+            orig_brg = bearing_deg(lat, lon, float(olat), float(olon))
+            if _angle_diff_deg(float(hdg), dest_brg) > 75.0 and _angle_diff_deg(float(hdg), orig_brg) <= 75.0:
+                return False
+
+    return True
+
+
+def clean_aircraft_type(raw: Any) -> str:
+    """Return a clean ICAO/model type string, rejecting readsb link-type tokens like 'adsb_icao'."""
+    val = str(raw or "").strip()
+    if not val or val.lower() in _LINK_SOURCE_TYPES:
+        return ""
+    return val
+
+
 def parse_dump1090_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Parse dump1090 / readsb / tar1090 / skyaware aircraft.json."""
     out: list[dict[str, Any]] = []
@@ -289,6 +359,7 @@ def parse_dump1090_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
         mlat_list = r.get("mlat")
         is_mlat = bool(isinstance(mlat_list, list) and len(mlat_list) > 0) or str(r.get("type", "")).lower() == "mlat"
+        ac_type = clean_aircraft_type(r.get("t")) or clean_aircraft_type(r.get("aircraft_type"))
 
         out.append({
             "hex": hex_id,
@@ -300,7 +371,8 @@ def parse_dump1090_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
             "heading": float(r["track"]) if r.get("track") is not None else None,
             "vert_rate": int(float(r["baro_rate"])) if r.get("baro_rate") is not None else int(float(r.get("vert_rate") or 0)),
             "squawk": str(r.get("squawk") or "").strip(),
-            "aircraft_type": str(r.get("t") or r.get("type") or "").strip(),
+            "aircraft_type": ac_type,
+            "category": str(r.get("category") or "").strip().upper(),
             "registration": str(r.get("r") or "").strip(),
             "airline": "",
             "origin_iata": "",
@@ -339,10 +411,15 @@ def merge_aircraft(primary: dict[str, Any], secondary: dict[str, Any]) -> dict[s
     other = primary if fresher is secondary else secondary
 
     out = dict(fresher)
-    for k in ("callsign", "aircraft_type", "registration", "airline", "origin_iata", "origin_name", "dest_iata", "dest_name", "squawk"):
+    out["aircraft_type"] = (
+        clean_aircraft_type(out.get("aircraft_type"))
+        or clean_aircraft_type(primary.get("aircraft_type"))
+        or clean_aircraft_type(secondary.get("aircraft_type"))
+    )
+    for k in ("callsign", "category", "registration", "airline", "origin_iata", "origin_name", "dest_iata", "dest_name", "squawk"):
         if not out.get(k):
             out[k] = primary.get(k) or secondary.get(k) or ""
-    for k in ("altitude", "speed", "heading", "vert_rate"):
+    for k in ("altitude", "speed", "heading", "vert_rate", "origin_lat", "origin_lon", "dest_lat", "dest_lon"):
         if out.get(k) is None:
             out[k] = other.get(k)
     out["mlat"] = bool(primary.get("mlat") or secondary.get("mlat"))
@@ -655,11 +732,14 @@ class TelemetryEngine:
                 "east_m": east_m,
                 "up_m": up_m,
                 "north_m": north_m,
-                "aircraft_type": ac.get("aircraft_type") or "",
+                "aircraft_type": clean_aircraft_type(ac.get("aircraft_type")),
+                "category": str(ac.get("category") or "").strip().upper(),
                 "registration": ac.get("registration") or "",
                 "airline": ac.get("airline") or "",
                 "origin_iata": ac.get("origin_iata") or "",
                 "origin_name": ac.get("origin_name") or "",
+                "origin_lat": ac.get("origin_lat"),
+                "origin_lon": ac.get("origin_lon"),
                 "dest_iata": ac.get("dest_iata") or "",
                 "dest_name": ac.get("dest_name") or "",
                 "dest_lat": ac.get("dest_lat"),
@@ -677,8 +757,14 @@ class TelemetryEngine:
             dlat = p.get("dest_lat")
             dlon = p.get("dest_lon")
             if isinstance(dlat, (int, float)) and isinstance(dlon, (int, float)):
-                p["dest_bearing"] = round(bearing_deg(p["lat"], p["lon"], float(dlat), float(dlon)), 1)
-                p["miles_to_go"] = int(round(haversine_miles(p["lat"], p["lon"], float(dlat), float(dlon))))
+                if is_route_plausible(p, obs_lat, obs_lon):
+                    p["dest_bearing"] = round(bearing_deg(p["lat"], p["lon"], float(dlat), float(dlon)), 1)
+                    p["miles_to_go"] = int(round(haversine_miles(p["lat"], p["lon"], float(dlat), float(dlon))))
+                else:
+                    p["origin_iata"] = ""
+                    p["origin_name"] = ""
+                    p["dest_iata"] = ""
+                    p["dest_name"] = ""
 
         # Optional user-triggered optics calibration pass (ONLY when explicitly toggled on /control)
         cal_active = False

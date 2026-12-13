@@ -135,6 +135,8 @@ class RouteResolver:
                     if cached[1]:
                         ac["origin_iata"] = ac.get("origin_iata") or cached[1]["origin_iata"]
                         ac["origin_name"] = ac.get("origin_name") or cached[1]["origin_name"]
+                        ac["origin_lat"] = cached[1].get("origin_lat")
+                        ac["origin_lon"] = cached[1].get("origin_lon")
                         ac["dest_iata"] = ac.get("dest_iata") or cached[1]["dest_iata"]
                         ac["dest_name"] = ac.get("dest_name") or cached[1]["dest_name"]
                         ac["dest_lat"] = cached[1].get("dest_lat")
@@ -177,6 +179,8 @@ class RouteResolver:
                     resolved[cs] = {
                         "origin_iata": orig["iata"],
                         "origin_name": orig["name"],
+                        "origin_lat": orig["lat"],
+                        "origin_lon": orig["lon"],
                         "dest_iata": dest["iata"],
                         "dest_name": dest["name"],
                         "dest_lat": dest["lat"],
@@ -257,6 +261,7 @@ def parse_readsb_remote(payload: dict[str, Any], source_name: str = "adsb.lol") 
             "vert_rate": int(vrate),
             "squawk": str(r.get("squawk") or "").strip(),
             "aircraft_type": str(r.get("t") or "").strip(),
+            "category": str(r.get("category") or "").strip().upper(),
             "registration": str(r.get("r") or "").strip(),
             "airline": "",
             "origin_iata": "",
