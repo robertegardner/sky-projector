@@ -3,95 +3,772 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Skylight (Verbatim Canvas2D Engine)</title>
+  <title>Skylight</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      color-scheme: dark;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
     html, body {
       width: 100%;
       height: 100%;
-      overflow: hidden;
       background: #000000;
-      color: #aeb6c6;
+      overflow: hidden;
       font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
     }
-    canvas {
-      display: block;
-      width: 100vw;
+    .display-root {
+      position: fixed;
+      inset: 0;
+      width: 100%;
       height: 100vh;
+      background: #000000;
+      cursor: none;
+      overflow: hidden;
+    }
+    .display-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
     }
     .hud {
       position: fixed;
-      top: 14px;
-      left: 16px;
-      display: flex;
+      top: 10px;
+      left: 12px;
+      display: none;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgba(12, 16, 24, 0.78);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      font-size: 12px;
-      z-index: 10;
+      font: 12px/1.2 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #c9cdd6;
+      background: rgba(10, 12, 16, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 6px 10px;
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 12;
     }
-    .hud a, .hud button {
-      background: rgba(30, 41, 59, 0.85);
-      color: #e2e8f0;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      border-radius: 999px;
-      padding: 3px 9px;
-      font-size: 11px;
-      cursor: pointer;
+    .hud.visible {
+      display: flex;
+    }
+    .hud-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4ade80;
+    }
+    .hud-dot.bad {
+      background: #e0533d;
+    }
+    .reconnect {
+      position: fixed;
+      bottom: 14px;
+      right: 16px;
+      font: 12px "JetBrains Mono", ui-monospace, monospace;
+      color: #6b7280;
+      z-index: 12;
+      display: none;
+    }
+    .reconnect.visible {
+      display: block;
+    }
+    .ambient-bar {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      z-index: 12;
+    }
+    .ambient-toggle {
+      font: 12px "JetBrains Mono", ui-monospace, monospace;
+      color: #c9cdd6;
+      background: rgba(10, 12, 16, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: none;
+      opacity: 0.14;
+      transition: opacity 0.2s ease, border-color 0.2s ease, color 0.2s ease;
       text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
-    .hud button.active {
-      background: #38bdf8;
-      color: #03121c;
-      border-color: #38bdf8;
+    .ambient-bar:hover .ambient-toggle,
+    .ambient-toggle:focus-visible {
+      opacity: 0.92;
+      outline: none;
+    }
+    .ambient-toggle.on {
+      border-color: rgba(74, 222, 128, 0.5);
+      color: #4ade80;
+    }
+    .ambient-warn {
+      color: #e0a23d;
+    }
+
+    #tether-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+      pointer-events: none;
+      z-index: 5;
+    }
+    #card-wrapper {
+      position: absolute;
+      left: -9999px;
+      top: -9999px;
+      z-index: 6;
+      opacity: var(--card-alpha, 1);
+      transition: opacity 0.2s linear;
+    }
+    .plane-card {
+      position: relative;
+      cursor: none;
+      width: 244px;
+      background: linear-gradient(180deg, rgba(28, 32, 44, 0.48) 0%, rgba(16, 19, 28, 0.56) 100%);
+      backdrop-filter: blur(6px) saturate(130%);
+      -webkit-backdrop-filter: blur(6px) saturate(130%);
+      border: 1px solid rgba(255, 198, 92, 0.16);
+      border-radius: 12px;
+      padding: 14px 16px 12px;
+      color: #AEB6C6;
+      font-size: 13px;
+      line-height: 1.5;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+      animation: card-in 0.15s ease-out;
+      transform-origin: top left;
+    }
+    .plane-card.sat-card {
+      background: linear-gradient(180deg, rgba(18, 28, 42, 0.48) 0%, rgba(10, 15, 24, 0.56) 100%);
+      border-color: rgba(140, 200, 255, 0.18);
+      color: #A9B8C9;
+    }
+    @keyframes card-in {
+      from { opacity: 0; transform: scale(0.94); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .card-close-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: none;
+      border: none;
+      color: #6B7A8F;
+      font-size: 13px;
+      cursor: none;
+      padding: 2px 4px;
+      line-height: 1;
+      transition: color 0.15s ease, transform 0.15s ease;
+    }
+    .card-close-btn:hover {
+      color: #FF5A47 !important;
+      transform: scale(1.25);
+    }
+    .card-title {
+      color: #F5F7FF;
       font-weight: 600;
+      font-size: 16px;
+      letter-spacing: 0.3px;
+      padding-right: 18px;
+    }
+    .card-airline {
+      color: #9AAAC2;
+      font-size: 12.5px;
+      margin-top: 1px;
+    }
+    .card-type {
+      color: #8B98AC;
+      font-size: 12px;
+      margin-top: 1px;
+    }
+    .card-sep {
+      height: 1px;
+      background: rgba(255, 255, 255, 0.06);
+      margin: 10px 0 8px;
+    }
+    .card-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 3px 0;
+    }
+    .card-row-label {
+      color: #6B7A8F;
+      font-size: 11px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .card-row-val {
+      color: #D6DEEA;
+      font-size: 12.5px;
+      text-align: right;
+    }
+    .card-route {
+      color: #F5F7FF;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .card-route-arrow {
+      color: #4A5568;
+    }
+    .card-route-sub {
+      color: #8B98AC;
+      font-size: 12px;
+      margin-top: 2px;
+    }
+    #cursor-dot {
+      position: absolute;
+      left: -40px;
+      top: -40px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.85);
+      pointer-events: none;
+      z-index: 20;
+      display: none;
+    }
+    #cursor-dot.dragging {
+      width: 10px;
+      height: 10px;
+      background: #ffffff;
     }
   </style>
 </head>
 <body>
-  <canvas id="skylight-canvas"></canvas>
-  <div class="hud">
-    <strong style="color:#f8fafc;">Skylight Engine</strong>
-    <span id="loc-label">—</span>
-    <button onclick="setR(4)" id="r-4">4 mi</button>
-    <button onclick="setR(6)" id="r-6" class="active">6 mi</button>
-    <button onclick="setR(12)" id="r-12">12 mi</button>
-    <button onclick="setR(25)" id="r-25">25 mi</button>
-    <a href="/compare">Split Compare</a>
-    <a href="/control">Control</a>
+  <div id="display-root" class="display-root">
+    <canvas id="skylight-canvas" class="display-canvas"></canvas>
+
+    <svg id="tether-svg">
+      <line id="tether-line" stroke="rgb(232,236,255)" stroke-width="1.5" stroke-dasharray="3,4" />
+    </svg>
+
+    <div id="card-wrapper"></div>
+    <div id="cursor-dot"></div>
+
+    <div id="hud" class="hud">
+      <div id="hud-dot" class="hud-dot"></div>
+      <span id="hud-text">—</span>
+    </div>
+
+    <div id="reconnect" class="reconnect">connecting…</div>
+
+    <div id="ambient-bar" class="ambient-bar">
+      <button id="ambient-btn" type="button" class="ambient-toggle" title="Ambient mode: fullscreen + keep screen awake — press f">
+        ◳ ambient
+      </button>
+      <a href="/skylight/control" target="_blank" class="ambient-toggle" title="Open Skylight phone/browser control panel">
+        ⚙ control
+      </a>
+      <a href="/compare" class="ambient-toggle" title="Open side-by-side comparison view">
+        ◫ compare
+      </a>
+    </div>
   </div>
 
   <script type="module">
-    import { VerbatimSkylightRenderer } from '/static/js/verbatimSkylight.js';
+    import {
+      VerbatimSkylightRenderer,
+      DEFAULT_SKYLIGHT_CONFIG,
+      formatDistance,
+      formatSpeed,
+      localTimeAtLon,
+    } from '/static/js/verbatimSkylight.js';
+    import { formatAircraftType, inferAirlineName } from '/static/js/aircraftMeta.js';
 
+    const THEMES = ['ambient', 'telemetry', 'focus'];
+    const COMPASS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+    const EMERGENCY_SQUAWKS = new Set(['7500', '7600', '7700']);
+    const HIT_RADIUS_PX = 60;
+    const CURSOR_IDLE_MS = 1500;
+    const CARD_MARGIN = 16;
+    const CARD_OFFSET_X = -230;
+    const CARD_OFFSET_Y = 76;
+    const DRAG_THRESHOLD_PX = 4;
+
+    const rootEl = document.getElementById('display-root');
     const canvas = document.getElementById('skylight-canvas');
-    const engine = new VerbatimSkylightRenderer(canvas, { radiusMiles: 6.0, glyphSizePx: 22, mirrorX: true });
+    const hudEl = document.getElementById('hud');
+    const hudDotEl = document.getElementById('hud-dot');
+    const hudTextEl = document.getElementById('hud-text');
+    const reconnectEl = document.getElementById('reconnect');
+    const ambientBarEl = document.getElementById('ambient-bar');
+    const ambientBtn = document.getElementById('ambient-btn');
+    const tetherSvg = document.getElementById('tether-svg');
+    const tetherLine = document.getElementById('tether-line');
+    const cardWrapper = document.getElementById('card-wrapper');
+    const cursorDot = document.getElementById('cursor-dot');
+
+    if (new URLSearchParams(window.location.search).get('kiosk') === '1') {
+      ambientBarEl.style.display = 'none';
+    }
+
+    const engine = new VerbatimSkylightRenderer(canvas, {
+      ...DEFAULT_SKYLIGHT_CONFIG,
+      syncFromServerConfig: true,
+    });
     engine.start();
+    window.addEventListener('resize', () => engine.resize());
 
-    window.setR = (r) => {
-      engine.setSettings({ radiusMiles: r });
-      for (const v of [4, 6, 12, 25]) {
-        document.getElementById('r-' + v)?.classList.toggle('active', v === r);
+    let connected = false;
+    let latestSnap = null;
+    let selected = null; // { id, kind }
+    let lastCardKey = '';
+    let cursorIdleTimer = null;
+    let wakeLock = null;
+    let ambientActive = false;
+
+    const drag = {
+      dragging: false,
+      startClientX: 0,
+      startClientY: 0,
+      cardStartX: 0,
+      cardStartY: 0,
+      dragX: 0,
+      dragY: 0,
+      dropOffset: null,
+      justDragged: false,
+    };
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[ch]));
+    }
+
+    async function patchSkylight(patch) {
+      engine.setSettings(patch);
+      updateHud();
+      renderSelectedCardContent(true);
+      try {
+        await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skylight: patch }),
+        });
+      } catch {
+        // SSE reconnect will resync
       }
-    };
+    }
 
-    const onSnap = (snap) => {
+    // --- Ambient mode (Fullscreen + Screen Wake Lock, matching cpaczek/skylight useAmbientMode.ts) ---
+    async function acquireWakeLock() {
+      if (!('wakeLock' in navigator)) return false;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; updateAmbientBtn(); });
+        return true;
+      } catch {
+        wakeLock = null;
+        return false;
+      }
+    }
+
+    function updateAmbientBtn() {
+      ambientActive = Boolean(document.fullscreenElement);
+      ambientBtn.classList.toggle('on', ambientActive);
+      if (ambientActive) {
+        const warn = wakeLock ? '' : '<span class="ambient-warn"> · no wake-lock</span>';
+        ambientBtn.innerHTML = `◱ exit ambient${warn}`;
+        ambientBtn.title = 'Exit ambient mode (fullscreen + keep awake) — press f';
+      } else {
+        ambientBtn.textContent = '◳ ambient';
+        ambientBtn.title = 'Ambient mode: fullscreen + keep screen awake — press f';
+      }
+    }
+
+    async function toggleAmbient() {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen?.().catch(() => {});
+        if (wakeLock) {
+          await wakeLock.release().catch(() => {});
+          wakeLock = null;
+        }
+      } else {
+        await document.documentElement.requestFullscreen?.().catch(() => {});
+        await acquireWakeLock();
+      }
+      updateAmbientBtn();
+    }
+
+    document.addEventListener('fullscreenchange', async () => {
+      if (document.fullscreenElement && !wakeLock) await acquireWakeLock();
+      if (!document.fullscreenElement && wakeLock) {
+        await wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
+      updateAmbientBtn();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && document.fullscreenElement && !wakeLock) {
+        acquireWakeLock().then(updateAmbientBtn);
+      }
+    });
+    ambientBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleAmbient();
+    });
+
+    // --- HUD ---
+    function updateHud() {
+      const c = engine.settings;
+      hudEl.classList.toggle('visible', Boolean(c.showHud));
+      hudDotEl.classList.toggle('bad', !connected);
+      reconnectEl.classList.toggle('visible', !connected);
+      if (!c.showHud) return;
+      const src = (latestSnap?.sources && latestSnap.sources.length)
+        ? latestSnap.sources.join('+')
+        : (latestSnap?.status || '—');
+      const count = latestSnap?.count ?? 0;
+      const mirrorStr = `${c.mirrorX ? 'X' : '–'}${c.mirrorY ? 'Y' : ''}`;
+      hudTextEl.textContent =
+        `${src} · ${count} ac · rot ${Math.round(c.rotationDeg)}° · mirror ${mirrorStr} · r ${formatDistance(c.radiusMiles, c.distanceUnit)} · ${c.projectionMode} · ${c.theme}`;
+    }
+
+    // --- PlaneCard & SatelliteCard HTML builders (verbatim cpaczek/skylight layout) ---
+    function relatableAltitude(ft, unit) {
+      if (ft == null) return 'altitude unknown';
+      if (unit === 'm') {
+        const m = Math.round(ft * 0.3048);
+        const km = (m / 1000).toFixed(1);
+        return `${m.toLocaleString('en-US')} m · about ${km} km up`;
+      }
+      const miles = (ft / 5280).toFixed(1);
+      return `${Math.round(ft).toLocaleString('en-US')} ft · about ${miles} mi up`;
+    }
+
+    function verticalTrend(rate) {
+      if (rate == null || Math.abs(rate) < 150) return null;
+      const fpm = Math.abs(Math.round(rate / 100) * 100);
+      return rate > 0
+        ? `climbing · ${fpm.toLocaleString('en-US')} ft/min`
+        : `descending · ${fpm.toLocaleString('en-US')} ft/min`;
+    }
+
+    function headingLabel(track) {
+      if (track == null) return null;
+      const idx = Math.round((((track % 360) + 360) % 360) / 22.5) % 16;
+      return `${Math.round(track)}° ${COMPASS[idx]}`;
+    }
+
+    function buildPlaneCardHtml(ac, altFt, cfg) {
+      const callsign = ac.callsign || (ac.hex || '').toUpperCase();
+      const airline = inferAirlineName(callsign, ac.airline);
+      const typeName = formatAircraftType(ac.aircraft_type) || ac.aircraft_type || '';
+      const trend = verticalTrend(ac.vert_rate);
+      const hdg = headingLabel(ac.heading);
+      const isEmg = ac.squawk && EMERGENCY_SQUAWKS.has(String(ac.squawk));
+
+      const row = (lbl, val) =>
+        `<div class="card-row"><span class="card-row-label">${escapeHtml(lbl)}</span><span class="card-row-val">${escapeHtml(val)}</span></div>`;
+
+      let rowsHtml = row('Altitude', relatableAltitude(altFt ?? ac.altitude, cfg.altitudeUnit));
+      if (trend) rowsHtml += row('Vertical', trend);
+      if (ac.speed != null) rowsHtml += row('Speed', formatSpeed(ac.speed, cfg.speedUnit));
+      if (ac.registration) rowsHtml += row('Tail #', ac.registration);
+      if (hdg) rowsHtml += row('Heading', hdg);
+      if (ac.squawk) rowsHtml += row('Squawk', isEmg ? `${ac.squawk} · emergency code` : ac.squawk);
+
+      let routeHtml = '';
+      if (ac.origin_iata && ac.dest_iata) {
+        const orig = ac.origin_name ? `${ac.origin_name} (${ac.origin_iata})` : ac.origin_iata;
+        const dest = ac.dest_name ? `${ac.dest_name} (${ac.dest_iata})` : ac.dest_iata;
+        const subBits = [];
+        if (ac.dest_lon != null) subBits.push(`${localTimeAtLon(ac.dest_lon, cfg.skyTimeOffsetMin || 0)} local`);
+        if (ac.miles_to_go != null && ac.miles_to_go > 1) {
+          subBits.push(`${formatDistance(ac.miles_to_go, cfg.distanceUnit)} to go`);
+        }
+        routeHtml = `
+          <div class="card-sep"></div>
+          <div class="card-route">${escapeHtml(orig)} <span class="card-route-arrow">→</span> ${escapeHtml(dest)}</div>
+          ${subBits.length ? `<div class="card-route-sub">${escapeHtml(subBits.join(' · '))}</div>` : ''}
+        `;
+      }
+
+      return `
+        <div class="plane-card">
+          <button type="button" class="card-close-btn" id="card-close-btn">✕</button>
+          <div class="card-title">${escapeHtml(callsign)}</div>
+          ${airline ? `<div class="card-airline">${escapeHtml(airline)}</div>` : ''}
+          ${typeName ? `<div class="card-type">${escapeHtml(typeName)}</div>` : ''}
+          <div class="card-sep"></div>
+          ${rowsHtml}
+          ${routeHtml}
+        </div>
+      `;
+    }
+
+    function buildSatelliteCardHtml(sat) {
+      const displayName = sat.kind === 'iss' ? 'International Space Station' : (sat.name || 'Satellite');
+      const km = Math.round(sat.altitudeKm || 415);
+      const mi = Math.round(km * 0.621371);
+      const regime = km < 2000 ? 'low Earth orbit' : 'high Earth orbit';
+      const note = sat.kind === 'iss'
+        ? 'The only continuously crewed structure in orbit, home to rotating international crews since 2000'
+        : '';
+      const row = (lbl, val) =>
+        `<div class="card-row"><span class="card-row-label" style="color:#5C7A94">${escapeHtml(lbl)}</span><span class="card-row-val" style="color:#C7D6E8">${escapeHtml(val)}</span></div>`;
+
+      return `
+        <div class="plane-card sat-card">
+          <button type="button" class="card-close-btn" id="card-close-btn">✕</button>
+          <div class="card-title" style="color:#E4F0FF">${escapeHtml(displayName)}</div>
+          <div class="card-sep"></div>
+          ${row('Type', sat.kind === 'iss' ? 'Crewed Space Station' : 'Spacecraft')}
+          ${row('Orbit', `${regime} · ${mi.toLocaleString('en-US')} mi up`)}
+          ${row('Elevation', `${Math.round(sat.alt)}° above horizon`)}
+          ${sat.noradId ? row('NORAD ID', sat.noradId) : ''}
+          ${note ? `<div style="color:#8FA6BE;font-size:12px;margin-top:8px;line-height:1.4">${escapeHtml(note)}</div>` : ''}
+        </div>
+      `;
+    }
+
+    function clearSelection() {
+      selected = null;
+      lastCardKey = '';
+      drag.dropOffset = null;
+      drag.dragging = false;
+      engine.setSelected(null);
+      cardWrapper.innerHTML = '';
+      cardWrapper.style.left = '-9999px';
+      tetherSvg.style.display = 'none';
+    }
+
+    function renderSelectedCardContent(force = false) {
+      if (!selected) return;
+      const pick = engine.getPickable(selected.id);
+      if (!pick) return;
+      const cfg = engine.settings;
+      const html = pick.kind === 'satellite'
+        ? buildSatelliteCardHtml(pick.sat)
+        : buildPlaneCardHtml(pick.ac, pick.altFt, cfg);
+      if (!force && html === lastCardKey) return;
+      lastCardKey = html;
+      cardWrapper.innerHTML = html;
+      document.getElementById('card-close-btn')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        clearSelection();
+      });
+    }
+
+    // 60fps tether & card tracking RAF loop (matches Display.tsx lines 109-157)
+    function trackCardFrame() {
+      requestAnimationFrame(trackCardFrame);
+      if (!selected) return;
+      const p = engine.getScreenPos(selected.id);
+      const alpha = engine.getAlpha(selected.id);
+      if (!p || alpha < 0.05) {
+        clearSelection();
+        return;
+      }
+      if (!cardWrapper.innerHTML) renderSelectedCardContent(true);
+      const rect = rootEl.getBoundingClientRect();
+      const cardW = cardWrapper.offsetWidth || 244;
+      const cardH = cardWrapper.offsetHeight || 160;
+
+      const rawX = drag.dragging ? drag.dragX : p.x + (drag.dropOffset?.x ?? CARD_OFFSET_X);
+      const rawY = drag.dragging ? drag.dragY : p.y + (drag.dropOffset?.y ?? CARD_OFFSET_Y);
+      const clampedX = Math.min(Math.max(rawX, CARD_MARGIN), rect.width - cardW - CARD_MARGIN);
+      const clampedY = Math.min(Math.max(rawY, CARD_MARGIN), rect.height - cardH - CARD_MARGIN);
+
+      cardWrapper.style.left = `${clampedX}px`;
+      cardWrapper.style.top = `${clampedY}px`;
+      cardWrapper.style.setProperty('--card-alpha', String(alpha));
+
+      tetherSvg.style.display = 'block';
+      const attachX = Math.min(Math.max(p.x, clampedX), clampedX + cardW);
+      const attachY = Math.min(Math.max(p.y, clampedY), clampedY + cardH);
+      tetherLine.setAttribute('x1', String(attachX));
+      tetherLine.setAttribute('y1', String(attachY));
+      tetherLine.setAttribute('x2', String(p.x));
+      tetherLine.setAttribute('y2', String(p.y));
+      tetherLine.setAttribute('stroke-opacity', String(alpha * 0.55));
+    }
+    requestAnimationFrame(trackCardFrame);
+
+    // --- Pointer picking, auto-hiding dot cursor & card drag ---
+    function findNearest(x, y) {
+      const list = engine.getPickables();
+      let best = null;
+      let bestD = HIT_RADIUS_PX;
+      for (const p of list) {
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < bestD) {
+          best = p;
+          bestD = d;
+        }
+      }
+      return best;
+    }
+
+    function revealCursor(x, y) {
+      cursorDot.style.display = 'block';
+      const r = drag.dragging ? 5 : 3;
+      cursorDot.style.left = `${x - r}px`;
+      cursorDot.style.top = `${y - r}px`;
+      if (cursorIdleTimer) clearTimeout(cursorIdleTimer);
+      cursorIdleTimer = setTimeout(() => {
+        cursorDot.style.display = 'none';
+      }, CURSOR_IDLE_MS);
+    }
+
+    rootEl.addEventListener('mousemove', (e) => {
+      const rect = rootEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      revealCursor(x, y);
+      if (drag.dragging) return;
+      const hit = findNearest(x, y);
+      engine.setHovered(hit ? hit.id : null);
+    });
+
+    rootEl.addEventListener('click', (e) => {
+      if (drag.justDragged) {
+        drag.justDragged = false;
+        return;
+      }
+      if (e.target.closest('.plane-card') || e.target.closest('.ambient-bar')) return;
+      const rect = rootEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const hit = findNearest(x, y);
+      if (!hit || (selected && selected.id === hit.id)) {
+        clearSelection();
+        return;
+      }
+      selected = { id: hit.id, kind: hit.kind };
+      drag.dropOffset = null;
+      drag.dragging = false;
+      engine.setSelected(hit.id);
+      renderSelectedCardContent(true);
+    });
+
+    cardWrapper.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !selected) return;
+      if (e.target.closest('#card-close-btn')) return;
+      e.preventDefault();
+      drag.startClientX = e.clientX;
+      drag.startClientY = e.clientY;
+      drag.cardStartX = cardWrapper.offsetLeft;
+      drag.cardStartY = cardWrapper.offsetTop;
+      drag.dragX = drag.cardStartX;
+      drag.dragY = drag.cardStartY;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - drag.startClientX;
+        const dy = ev.clientY - drag.startClientY;
+        if (!drag.dragging && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+          drag.dragging = true;
+          cursorDot.classList.add('dragging');
+          engine.setHovered(null);
+        }
+        if (drag.dragging) {
+          drag.dragX = drag.cardStartX + dx;
+          drag.dragY = drag.cardStartY + dy;
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (drag.dragging && selected) {
+          const p = engine.getScreenPos(selected.id);
+          if (p) {
+            drag.dropOffset = {
+              x: cardWrapper.offsetLeft - p.x,
+              y: cardWrapper.offsetTop - p.y,
+            };
+          }
+          drag.justDragged = true;
+          setTimeout(() => { drag.justDragged = false; }, 0);
+        }
+        drag.dragging = false;
+        cursorDot.classList.remove('dragging');
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+
+    // --- Verbatim cpaczek/skylight keyboard calibration hotkeys (Display.tsx lines 302-339) ---
+    window.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const c = engine.settings;
+      switch (e.key) {
+        case 'r':
+          patchSkylight({ rotationDeg: (c.rotationDeg + 5) % 360 });
+          break;
+        case 'R':
+          patchSkylight({ rotationDeg: (c.rotationDeg - 5 + 360) % 360 });
+          break;
+        case 'm':
+          patchSkylight({ mirrorX: !c.mirrorX });
+          break;
+        case 'M':
+          patchSkylight({ mirrorY: !c.mirrorY });
+          break;
+        case 't':
+        case 'T': {
+          const next = THEMES[(THEMES.indexOf(c.theme) + 1) % THEMES.length];
+          patchSkylight({ theme: next });
+          break;
+        }
+        case '[':
+          patchSkylight({ radiusMiles: +Math.max(0.5, c.radiusMiles - 0.5).toFixed(1) });
+          break;
+        case ']':
+          patchSkylight({ radiusMiles: +Math.min(100, c.radiusMiles + 0.5).toFixed(1) });
+          break;
+        case 'h':
+        case 'H':
+          patchSkylight({ showHud: !c.showHud });
+          break;
+        case 'f':
+        case 'F':
+          toggleAmbient();
+          break;
+        case 'Escape':
+          clearSelection();
+          break;
+      }
+    });
+
+    // --- Live SSE telemetry & config synchronization ---
+    function onSnapshot(snap) {
+      latestSnap = snap;
+      connected = true;
+      engine.setSourceOk(true);
       engine.ingestSnapshot(snap);
-      const name = snap.observer?.name || 'Sky';
-      document.getElementById('loc-label').textContent = `${name} · ${snap.count || 0} ac`;
-    };
+      updateHud();
+      if (selected) renderSelectedCardContent(false);
+    }
 
-    fetch('/api/sky').then(r => r.json()).then(onSnap).catch(() => {});
-    const openSse = () => {
+    fetch('/api/sky').then((r) => r.json()).then(onSnapshot).catch(() => {});
+
+    function openSse() {
       const es = new EventSource('/events');
       es.addEventListener('sky', (ev) => {
-        try { onSnap(JSON.parse(ev.data)); } catch {}
+        try { onSnapshot(JSON.parse(ev.data)); } catch {}
       });
-      es.onerror = () => { es.close(); setTimeout(openSse, 3000); };
-    };
+      es.onerror = () => {
+        connected = false;
+        engine.setSourceOk(false);
+        updateHud();
+        es.close();
+        setTimeout(openSse, 2500);
+      };
+    }
     openSse();
   </script>
 </body>

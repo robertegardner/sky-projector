@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skylight · Ceiling Tracker Control</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0c10;
+      --panel: #14181f;
+      --panel-2: #1b212b;
+      --line: #232a35;
+      --text: #e8e8ea;
+      --muted: #8b93a1;
+      --accent: #9b7ecf;
+      --ok: #4ade80;
+      --bad: #e0533d;
+      --font: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex: 0 0 auto;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.bad { background: var(--bad); }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 14px 16px;
+      background: rgba(10, 12, 16, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 600;
+      font-size: 16px;
+    }
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .stat {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .nav-link {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+      text-decoration: none;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      padding: 5px 9px;
+      border-radius: 999px;
+    }
+    .nav-link:hover { border-color: var(--accent); }
+
+    main {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 8px 12px 54px;
+    }
+    .section { margin-top: 28px; }
+    .section:first-child { margin-top: 18px; }
+    .section-title {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 0 0 8px 4px;
+    }
+    .section-body {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 13px 14px;
+      border-top: 1px solid var(--line);
+    }
+    .row:first-child { border-top: none; }
+    .row-indent { padding-left: 28px; }
+    .row-label {
+      display: flex;
+      flex-direction: column;
+      font-size: 15px;
+      min-width: 0;
+    }
+    .row-hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .row-control {
+      display: flex;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+
+    /* Toggle */
+    .toggle {
+      width: 50px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      background: var(--panel-2);
+      position: relative;
+      transition: background 0.15s;
+      cursor: pointer;
+    }
+    .toggle.on { background: var(--accent); }
+    .toggle-knob {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .toggle.on .toggle-knob { transform: translateX(20px); }
+
+    /* Slider */
+    .slider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 196px;
+    }
+    .slider input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 28px;
+      cursor: pointer;
+    }
+    .slider-value {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      text-align: right;
+      min-width: 64px;
+      white-space: nowrap;
+    }
+
+    /* Inputs & Buttons */
+    .loc-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .text-input {
+      width: clamp(160px, 42vw, 270px);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 8px 10px;
+      outline: none;
+    }
+    .text-input:focus { border-color: var(--accent); }
+    .loc-btn {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .loc-btn:hover:not(:disabled) { border-color: var(--accent); }
+    .loc-btn:disabled { opacity: 0.55; cursor: default; }
+
+    /* Segmented */
+    .segmented {
+      display: flex;
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .segment {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .segment.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    /* Chips & Profiles */
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 13px 14px;
+      border-top: 1px solid var(--line);
+    }
+    .chip {
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--muted);
+      font-size: 13px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); }
+    .chip.on {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(155, 126, 207, 0.22);
+    }
+    .profile-chip {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .profile-chip.on { border-color: var(--accent); }
+    .profile-chip .profile-name {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 7px 4px 7px 12px;
+      cursor: pointer;
+    }
+    .profile-chip.on .profile-name { color: var(--text); }
+    .profile-chip .profile-del {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+      padding: 7px 10px 7px 6px;
+      cursor: pointer;
+    }
+    .profile-chip .profile-del:hover { color: var(--bad); }
+
+    /* Plane detail preview */
+    .plane-preview {
+      display: flex;
+      flex-direction: column;
+      padding: 13px 14px;
+      gap: 10px;
+      border-top: 1px solid var(--line);
+    }
+    .plane-preview .chips { border-top: 0; padding: 0 0 6px 0; }
+    .plane-preview .row { padding-left: 0; padding-right: 0; }
+    .plane-preview-title {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 6px 0 4px;
+    }
+    .plane-preview-card {
+      display: flex;
+      flex-direction: column;
+      padding: 13px 14px;
+      gap: 5px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #000000;
+    }
+    .plane-preview-card-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    .plane-preview-card-row-title {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 1.5px;
+      color: #f5f7ff;
+    }
+    .plane-preview-card-row-sub {
+      font-size: 11px;
+      font-weight: 400;
+      letter-spacing: 0.5px;
+      color: rgba(174, 182, 198, 1);
+    }
+
+    /* Palette */
+    .palette {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: var(--line);
+    }
+    .color-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--panel);
+      padding: 12px 14px;
+      font-size: 14px;
+    }
+    .color-row input[type="color"] {
+      width: 38px;
+      height: 28px;
+      border: none;
+      background: none;
+      padding: 0;
+      cursor: pointer;
+    }
+    .reset {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      background: transparent;
+      color: var(--bad);
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .reset:hover { background: rgba(224, 83, 61, 0.08); }
+    .status-note {
+      padding: 8px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+    }
+    .status-note.err { color: var(--bad); }
+
+    @media (max-width: 560px) {
+      .row { flex-wrap: wrap; }
+      .loc-bar { width: 100%; }
+      .text-input { flex: 1; width: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span id="conn-dot" class="dot"></span>
+      <span>Ceiling Tracker</span>
+    </div>
+    <div class="top-right">
+      <span id="top-stat" class="stat">connecting…</span>
+      <a href="/skylight" target="_blank" class="nav-link">Open Display ↗</a>
+      <a href="/compare" class="nav-link">Compare</a>
+      <a href="/control" class="nav-link">3D Host</a>
+    </div>
+  </header>
+
+  <main id="app"></main>
+
+  <script type="module">
+    import {
+      DEFAULT_SKYLIGHT_CONFIG,
+      SKYLIGHT_CONSTELLATIONS,
+      convertDistance,
+      convertDistanceToMi,
+      convertAltitude,
+      convertAltitudeToFt,
+      buildLabelLines,
+      nextISSPass,
+    } from '/static/js/verbatimSkylight.js';
+
+    const FIELD_LABELS = {
+      name: 'Name',
+      type: 'Type',
+      altitude: 'Altitude',
+      speed: 'Speed',
+      verticalRate: 'Vert. rate',
+      destination: 'Departing / Arriving',
+      registration: 'Registration',
+    };
+
+    const CONCORDE_PREVIEW_AC = {
+      hex: '4cad7b',
+      flight: 'BA001',
+      lat: 52.48417,
+      lon: -1.90379,
+      altBaro: 60000,
+      gs: 1173.1,
+      track: 155.2,
+      baroRate: -1536,
+      registration: 'G-BOAA',
+      typeCode: 'CONC',
+      typeName: 'Concorde',
+      airline: 'British Airways',
+      origin: 'JFK',
+      destination: 'LHR',
+      originName: 'New York',
+      destName: 'London',
+      originLat: 40.6418,
+      originLon: -73.7810,
+      destLat: 51.4706,
+      destLon: -0.4619,
+    };
+
+    const appEl = document.getElementById('app');
+    const connDot = document.getElementById('conn-dot');
+    const topStat = document.getElementById('top-stat');
+
+    let cfg = structuredClone(DEFAULT_SKYLIGHT_CONFIG);
+    let snap = null;
+    let tles = [];
+    let connected = false;
+    let geoMsg = '';
+    let geoIsErr = false;
+    let apMsg = '';
+    let apIsErr = false;
+    let patchTimer = null;
+    let pendingPatch = {};
+
+    fetch('/api/tle').then((r) => r.ok ? r.json() : []).then((d) => {
+      if (Array.isArray(d)) { tles = d; render(); }
+    }).catch(() => {});
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[ch]));
+    }
+
+    function formatLatLon(lat, lon) {
+      if (lat == null || lon == null) return '—';
+      const ns = lat >= 0 ? 'N' : 'S';
+      const ew = lon >= 0 ? 'E' : 'W';
+      return `${Math.abs(lat).toFixed(4)}°${ns}, ${Math.abs(lon).toFixed(4)}°${ew}`;
+    }
+
+    function skyTimeLabel(offsetMin) {
+      if (!offsetMin) return 'live';
+      const d = new Date(Date.now() + offsetMin * 60000);
+      return d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function fmtIn(ms) {
+      const m = Math.max(0, Math.round(ms / 60000));
+      if (m < 60) return `${m}m`;
+      return `${Math.floor(m / 60)}h ${m % 60}m`;
+    }
+
+    function mergeLocal(patch) {
+      cfg = {
+        ...cfg,
+        ...patch,
+        palette: { ...cfg.palette, ...(patch.palette || {}) },
+        showFields: { ...cfg.showFields, ...(patch.showFields || {}) },
+        constellations: { ...cfg.constellations, ...(patch.constellations || {}) },
+      };
+    }
+
+    function sendPatch(patch, immediate = false) {
+      mergeLocal(patch);
+      pendingPatch = {
+        ...pendingPatch,
+        ...patch,
+        ...(patch.palette ? { palette: { ...(pendingPatch.palette || cfg.palette), ...patch.palette } } : {}),
+        ...(patch.showFields ? { showFields: { ...(pendingPatch.showFields || cfg.showFields), ...patch.showFields } } : {}),
+        ...(patch.constellations ? { constellations: { ...(pendingPatch.constellations || cfg.constellations), ...patch.constellations } } : {}),
+      };
+      render();
+
+      if (patchTimer) clearTimeout(patchTimer);
+      const flush = async () => {
+        const body = pendingPatch;
+        pendingPatch = {};
+        patchTimer = null;
+        try {
+          await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ skylight: body }),
+          });
+        } catch {}
+      };
+      if (immediate) flush();
+      else patchTimer = setTimeout(flush, 90);
+    }
+
+    async function setViewpoint(payload) {
+      geoMsg = 'resolving…';
+      geoIsErr = false;
+      render();
+      try {
+        const r = await fetch('/api/viewpoint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          geoMsg = data.error || 'Lookup failed';
+          geoIsErr = true;
+        } else {
+          geoMsg = '';
+          if (data.sky) onSnapshot(data.sky);
+        }
+      } catch {
+        geoMsg = 'Lookup failed';
+        geoIsErr = true;
+      }
+      render();
+    }
+
+    async function changeLocationQuery(q) {
+      const trimmed = q.trim();
+      if (!trimmed) return;
+      const llMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      if (llMatch) {
+        const lat = parseFloat(llMatch[1]);
+        const lon = parseFloat(llMatch[2]);
+        await setViewpoint({ mode: 'address', label: formatLatLon(lat, lon), lat, lon });
+        return;
+      }
+      await setViewpoint({ mode: 'address', address: trimmed });
+    }
+
+    function useCurrentLocation() {
+      if (!navigator.geolocation) {
+        geoMsg = 'Geolocation unavailable in this browser';
+        geoIsErr = true;
+        render();
+        return;
+      }
+      geoMsg = 'locating…';
+      geoIsErr = false;
+      render();
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setViewpoint({
+            mode: 'address',
+            label: 'Current location',
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+          });
+        },
+        (err) => {
+          geoMsg = err.message || 'Location permission denied';
+          geoIsErr = true;
+          render();
+        },
+        { enableHighAccuracy: true, timeout: 15000 }
+      );
+    }
+
+    async function importAirport(code) {
+      const q = code.trim();
+      if (!q) return;
+      apMsg = 'importing runways…';
+      apIsErr = false;
+      render();
+      try {
+        const r = await fetch(`/api/airport?code=${encodeURIComponent(q)}`);
+        const body = await r.json();
+        if (!r.ok) {
+          apMsg = body.error || 'Airport lookup failed';
+          apIsErr = true;
+        } else {
+          apMsg = `Imported ${body.icao} (${body.runways.length} runways)`;
+          apIsErr = false;
+          sendPatch({ airport: body, showAirport: true }, true);
+        }
+      } catch {
+        apMsg = 'Airport lookup failed';
+        apIsErr = true;
+      }
+      render();
+    }
+
+    function updateTopBar() {
+      connDot.className = `dot ${connected ? 'ok' : 'bad'}`;
+      if (!snap) {
+        topStat.textContent = connected ? 'live' : 'connecting…';
+        return;
+      }
+      const src = (snap.sources && snap.sources.length) ? snap.sources.join(' + ') : snap.status;
+      topStat.textContent = `${src} · ${snap.count || 0} overhead`;
+    }
+
+    function render() {
+      updateTopBar();
+      // Avoid clobbering active text input or actively dragged slider
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT') && activeEl.type === 'text') return;
+      if (activeEl && activeEl.tagName === 'INPUT' && activeEl.type === 'range' && activeEl.dataset.dragging === '1') {
+        // Update only live slider readout & preview card without replacing DOM node under thumb
+        const valSpan = document.getElementById(`val-${activeEl.id}`);
+        if (valSpan) valSpan.textContent = activeEl.dataset.fmt || activeEl.value;
+        updatePreviewDom();
+        return;
+      }
+
+      const obs = snap?.observer || { name: 'Home', lat: 37.6213, lon: -122.379 };
+      const isHome = !snap?.viewpoint || snap.viewpoint.mode === 'home';
+      const activeAp = cfg.airport || snap?.airport;
+      const apHint = activeAp
+        ? `${activeAp.icao}${activeAp.fullName ? ` · ${activeAp.fullName}` : ''}`
+        : 'Auto-detected within 20 mi, or import any ICAO/IATA code';
+
+      const profiles = cfg.locationProfiles || [];
+      const atCurrent = (p) => Math.abs(p.lat - obs.lat) < 1e-3 && Math.abs(p.lon - obs.lon) < 1e-3;
+
+      const nextPass = tles.length ? nextISSPass(Date.now(), obs.lat, obs.lon, tles) : null;
+      const previewLines = buildLabelLines(cfg, CONCORDE_PREVIEW_AC);
+
+      const segHtml = (key, cur, opts) => `
+        <div class="segmented">
+          ${opts.map((o) => `
+            <button type="button" class="segment ${cur === o.value ? 'active' : ''}" data-seg="${key}" data-val="${escapeHtml(o.value)}">
+              ${escapeHtml(o.label)}
+            </button>
+          `).join('')}
+        </div>
+      `;
+
+      const toggleHtml = (key, val, extra = '') => `
+        <button type="button" class="toggle ${val ? 'on' : ''}" data-toggle="${key}" ${extra} aria-pressed="${Boolean(val)}">
+          <span class="toggle-knob"></span>
+        </button>
+      `;
+
+      const sliderHtml = (id, val, min, max, step, unit = '') => `
+        <div class="slider">
+          <input type="range" id="sl-${id}" data-slider="${id}" min="${min}" max="${max}" step="${step}" value="${val}" data-unit="${escapeHtml(unit)}" />
+          <span class="slider-value" id="val-sl-${id}">${val}${unit ? ' ' + escapeHtml(unit) : ''}</span>
+        </div>
+      `;
+
+      const distVal = convertDistance(cfg.radiusMiles, cfg.distanceUnit);
+      const distMin = convertDistance(0.5, cfg.distanceUnit);
+      const distMax = convertDistance(100, cfg.distanceUnit);
+      const distStep = cfg.distanceUnit === 'km' ? 0.5 : 0.5;
+
+      const minAltDisp = convertAltitude(cfg.minAltitudeFt, cfg.altitudeUnit);
+      const maxAltDisp = convertAltitude(cfg.maxAltitudeFt, cfg.altitudeUnit);
+      const altStepSmall = cfg.altitudeUnit === 'm' ? 50 : 100;
+      const altStepLarge = cfg.altitudeUnit === 'm' ? 500 : 1000;
+
+      appEl.innerHTML = `
+        <section class="section">
+          <h2 class="section-title">Location</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label">
+                <span>${escapeHtml(obs.name || 'Location')}</span>
+                <span class="row-hint">${escapeHtml(formatLatLon(obs.lat, obs.lon))}</span>
+              </div>
+              <div class="row-control">
+                <div class="loc-bar">
+                  <input type="text" id="loc-input" class="text-input" placeholder="city, airport, or lat,lon" />
+                  <button type="button" id="loc-go" class="loc-btn">Go</button>
+                  <button type="button" id="loc-cur" class="loc-btn">Current</button>
+                </div>
+              </div>
+            </div>
+            ${geoMsg ? `<div class="status-note ${geoIsErr ? 'err' : ''}">${escapeHtml(geoMsg)}</div>` : ''}
+            <div class="chips">
+              <button type="button" class="chip ${isHome ? 'on' : ''}" id="btn-home-feed">Home Receiver</button>
+              ${profiles.map((pr) => `
+                <span class="profile-chip ${(!isHome && atCurrent(pr)) ? 'on' : ''}">
+                  <button type="button" class="profile-name" data-prof-id="${escapeHtml(pr.id)}">${escapeHtml(pr.name)}</button>
+                  <button type="button" class="profile-del" data-prof-del="${escapeHtml(pr.id)}" title="Remove">×</button>
+                </span>
+              `).join('')}
+              <button type="button" class="chip" id="btn-save-prof">+ Save current</button>
+              ${(snap?.aircraft?.length > 0) ? `<button type="button" class="chip" id="btn-center-traffic">Center on traffic</button>` : ''}
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <span>Runways</span>
+                <span class="row-hint">${escapeHtml(apHint)}</span>
+              </div>
+              <div class="row-control">
+                <div class="loc-bar">
+                  <input type="text" id="ap-input" class="text-input" placeholder="airport code (KSFO, EDDF, SNA…)" />
+                  <button type="button" id="ap-import" class="loc-btn">Import</button>
+                  ${activeAp ? `<button type="button" id="ap-center" class="loc-btn">Center</button>` : ''}
+                </div>
+              </div>
+            </div>
+            ${apMsg ? `<div class="status-note ${apIsErr ? 'err' : ''}">${escapeHtml(apMsg)}</div>` : ''}
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Units</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Speed</span></div>
+              <div class="row-control">${segHtml('speedUnit', cfg.speedUnit, [
+                { value: 'kt', label: 'kt' },
+                { value: 'mph', label: 'mph' },
+                { value: 'kmh', label: 'km/h' },
+              ])}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Altitude</span></div>
+              <div class="row-control">${segHtml('altitudeUnit', cfg.altitudeUnit, [
+                { value: 'ft', label: 'ft' },
+                { value: 'm', label: 'm' },
+              ])}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Distance</span></div>
+              <div class="row-control">${segHtml('distanceUnit', cfg.distanceUnit, [
+                { value: 'mi', label: 'mi' },
+                { value: 'km', label: 'km' },
+              ])}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Calibration</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Rotation</span><span class="row-hint">align field to ceiling (keys r / R)</span></div>
+              <div class="row-control">${sliderHtml('rotationDeg', cfg.rotationDeg, 0, 355, 5, '°')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Mirror horizontally</span><span class="row-hint">looking-up flip (key m)</span></div>
+              <div class="row-control">${toggleHtml('mirrorX', cfg.mirrorX)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Mirror vertically</span><span class="row-hint">key Shift+M</span></div>
+              <div class="row-control">${toggleHtml('mirrorY', cfg.mirrorY)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Label rotation</span><span class="row-hint">text only, not the map</span></div>
+              <div class="row-control">${sliderHtml('labelRotationDeg', cfg.labelRotationDeg, 0, 355, 5, '°')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Radius</span><span class="row-hint">wide ranges suit map projection best (keys [ / ])</span></div>
+              <div class="row-control">${sliderHtml('radiusDist', distVal, distMin, distMax, distStep, cfg.distanceUnit)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Projection</span><span class="row-hint">sky = realistic look-up motion</span></div>
+              <div class="row-control">${segHtml('projectionMode', cfg.projectionMode, [
+                { value: 'sky', label: 'Sky' },
+                { value: 'map', label: 'Map' },
+              ])}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">View</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Theme</span><span class="row-hint">key t cycles themes</span></div>
+              <div class="row-control">${segHtml('theme', cfg.theme, [
+                { value: 'ambient', label: 'Ambient' },
+                { value: 'telemetry', label: 'Telemetry' },
+                { value: 'focus', label: 'Focus' },
+              ])}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Brightness</span></div>
+              <div class="row-control">${sliderHtml('brightness', Number(cfg.brightness).toFixed(2), 0.1, 1.0, 0.05, '')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Glyph size</span></div>
+              <div class="row-control">${sliderHtml('glyphSizePx', cfg.glyphSizePx, 6, 40, 1, 'px')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Trail length</span></div>
+              <div class="row-control">${sliderHtml('trailSeconds', cfg.trailSeconds, 0, 120, 5, 's')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Color by altitude</span></div>
+              <div class="row-control">${toggleHtml('altitudeColor', cfg.altitudeColor)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Labels</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Density</span></div>
+              <div class="row-control">${segHtml('labelDensity', cfg.labelDensity, [
+                { value: 'all', label: 'All' },
+                { value: 'nearestN', label: 'Nearest N' },
+                { value: 'nearestOnly', label: 'Nearest' },
+              ])}</div>
+            </div>
+            ${cfg.labelDensity === 'nearestN' ? `
+              <div class="row">
+                <div class="row-label"><span>N</span></div>
+                <div class="row-control">${sliderHtml('nearestN', cfg.nearestN, 1, 20, 1, '')}</div>
+              </div>
+            ` : ''}
+            <div class="plane-preview">
+              <h3 class="plane-preview-title">Plane detail</h3>
+              <div class="chips">
+                ${Object.entries(FIELD_LABELS).map(([k, lbl]) => `
+                  <button type="button" class="chip ${cfg.showFields[k] ? 'on' : ''}" data-field="${k}">
+                    ${escapeHtml(lbl)}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="row">
+                <div class="row-label"><span>Name display</span></div>
+                <div class="row-control">${segHtml('nameDisplay', cfg.nameDisplay, [
+                  { value: 'airline', label: 'Airline' },
+                  { value: 'flight', label: 'Flight number' },
+                ])}</div>
+              </div>
+              <div class="row">
+                <div class="row-label"><span>Departing / Arriving display</span></div>
+                <div class="row-control">${segHtml('locationDisplay', cfg.locationDisplay, [
+                  { value: 'name', label: 'Name' },
+                  { value: 'iata', label: 'IATA' },
+                ])}</div>
+              </div>
+              <h3 class="plane-preview-title">Preview</h3>
+              <div class="plane-preview-card" id="preview-card">
+                ${previewLines.map((row) => `
+                  <div class="plane-preview-card-row plane-preview-card-row-${row.kind}">
+                    ${row.text.split(/\s{2,}/).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Filters</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Min altitude</span><span class="row-hint">hide ground/taxi</span></div>
+              <div class="row-control">${sliderHtml('minAlt', minAltDisp, 0, convertAltitude(10000, cfg.altitudeUnit), altStepSmall, cfg.altitudeUnit)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Max altitude</span></div>
+              <div class="row-control">${sliderHtml('maxAlt', maxAltDisp, convertAltitude(1000, cfg.altitudeUnit), convertAltitude(60000, cfg.altitudeUnit), altStepLarge, cfg.altitudeUnit)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Hide aircraft on ground</span></div>
+              <div class="row-control">${toggleHtml('hideOnGround', cfg.hideOnGround)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Motion</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Interpolate</span></div>
+              <div class="row-control">${toggleHtml('interpolate', cfg.interpolate)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Smoothing</span><span class="row-hint">0 snap · 1 slow</span></div>
+              <div class="row-control">${sliderHtml('smoothing', Number(cfg.smoothing).toFixed(2), 0, 0.9, 0.02, '')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Max extrapolation</span></div>
+              <div class="row-control">${sliderHtml('maxExtrapolationSec', cfg.maxExtrapolationSec, 0, 15, 1, 's')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Drop after</span></div>
+              <div class="row-control">${sliderHtml('staleSec', cfg.staleSec, 5, 60, 1, 's')}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Max FPS</span><span class="row-hint">0 = uncapped</span></div>
+              <div class="row-control">${sliderHtml('maxFps', cfg.maxFps, 0, 120, 5, 'fps')}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Overlays</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Range rings</span></div>
+              <div class="row-control">${toggleHtml('rangeRings', cfg.rangeRings)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Compass</span></div>
+              <div class="row-control">${toggleHtml('compass', cfg.compass)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Airport runways</span><span class="row-hint">true-scale OurAirports geometry</span></div>
+              <div class="row-control">${toggleHtml('showAirport', cfg.showAirport)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Highlight emergency</span></div>
+              <div class="row-control">${toggleHtml('highlightEmergency', cfg.highlightEmergency)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>On-screen HUD (display)</span><span class="row-hint">key h</span></div>
+              <div class="row-control">${toggleHtml('showHud', cfg.showHud)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Sky</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Planetarium mode</span><span class="row-hint">Only show stars etc. - no planes</span></div>
+              <div class="row-control">${toggleHtml('planetariumMode', cfg.planetariumMode)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Stars</span></div>
+              <div class="row-control">${toggleHtml('showStars', cfg.showStars)}</div>
+            </div>
+            ${cfg.showStars ? `
+              <div class="row row-indent">
+                <div class="row-label"><span>Star density</span></div>
+                <div class="row-control">${sliderHtml('starMagLimit', Number(cfg.starMagLimit).toFixed(1), 1, 4, 0.1, '')}</div>
+              </div>
+              <div class="row row-indent">
+                <div class="row-label"><span>Star labels</span><span class="row-hint">higher = more names</span></div>
+                <div class="row-control">${sliderHtml('starLabelMagLimit', Number(cfg.starLabelMagLimit).toFixed(1), 0, 3, 0.1, '')}</div>
+              </div>
+              ${SKYLIGHT_CONSTELLATIONS.map((c) => `
+                <div class="row row-indent">
+                  <div class="row-label"><span>${escapeHtml(c.name)}</span></div>
+                  <div class="row-control">${toggleHtml(`const:${c.id}`, cfg.constellations[c.id] !== false)}</div>
+                </div>
+              `).join('')}
+            ` : ''}
+            <div class="row">
+              <div class="row-label"><span>Sun</span></div>
+              <div class="row-control">${toggleHtml('showSun', cfg.showSun)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Moon</span></div>
+              <div class="row-control">${toggleHtml('showMoon', cfg.showMoon)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Satellites & ISS</span></div>
+              <div class="row-control">${toggleHtml('showSatellites', cfg.showSatellites)}</div>
+            </div>
+            ${cfg.showSatellites ? `
+              <div class="row row-indent">
+                <div class="row-label"><span>Satellite labels</span><span class="row-hint">name every satellite</span></div>
+                <div class="row-control">${toggleHtml('satelliteLabels', cfg.satelliteLabels)}</div>
+              </div>
+            ` : ''}
+            <div class="row">
+              <div class="row-label"><span>Planets</span><span class="row-hint">Venus, Jupiter, Mars…</span></div>
+              <div class="row-control">${toggleHtml('showPlanets', cfg.showPlanets)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Sky time</span><span class="row-hint" id="sky-time-hint">${escapeHtml(skyTimeLabel(cfg.skyTimeOffsetMin))}</span></div>
+              <div class="row-control">${sliderHtml('skyTimeOffsetMin', cfg.skyTimeOffsetMin, -720, 720, 5, 'min')}</div>
+            </div>
+            <div class="chips">
+              <button type="button" class="chip ${cfg.skyTimeOffsetMin === 0 ? 'on' : ''}" id="btn-sky-live">Live</button>
+              ${nextPass ? `
+                <button type="button" class="chip on" id="btn-iss-jump" data-offset="${Math.round((nextPass - Date.now()) / 60000)}">
+                  ISS pass in ${escapeHtml(fmtIn(nextPass - Date.now()))} → jump
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Window to elsewhere</h2>
+          <div class="section-body">
+            <div class="row">
+              <div class="row-label"><span>Destination arcs</span><span class="row-hint">great-circle toward dest</span></div>
+              <div class="row-control">${toggleHtml('showDestArc', cfg.showDestArc)}</div>
+            </div>
+            <div class="row">
+              <div class="row-label"><span>Local time & distance</span></div>
+              <div class="row-control">${toggleHtml('showRouteDetail', cfg.showRouteDetail)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">Palette</h2>
+          <div class="section-body">
+            <div class="palette">
+              ${[
+                ['bg', 'Background'],
+                ['glyph', 'Glyph'],
+                ['trail', 'Trail'],
+                ['accent', 'Accent'],
+                ['warn', 'Warn'],
+                ['grid', 'Grid'],
+                ['text', 'Text'],
+              ].map(([k, lbl]) => `
+                <label class="color-row">
+                  <span>${escapeHtml(lbl)}</span>
+                  <input type="color" data-color="${k}" value="${escapeHtml(cfg.palette[k] || '#000000')}" />
+                </label>
+              `).join('')}
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">System</h2>
+          <div class="section-body">
+            <button type="button" class="reset" id="btn-reset-all">Reset all to defaults</button>
+          </div>
+        </section>
+      `;
+
+      wireEvents(obs, activeAp);
+    }
+
+    function updatePreviewDom() {
+      const el = document.getElementById('preview-card');
+      if (el) {
+        const previewLines = buildLabelLines(cfg, CONCORDE_PREVIEW_AC);
+        el.innerHTML = previewLines.map((row) => `
+          <div class="plane-preview-card-row plane-preview-card-row-${row.kind}">
+            ${row.text.split(/\s{2,}/).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}
+          </div>
+        `).join('');
+      }
+      const hint = document.getElementById('sky-time-hint');
+      if (hint) hint.textContent = skyTimeLabel(cfg.skyTimeOffsetMin);
+    }
+
+    function wireEvents(obs, activeAp) {
+      // Location search
+      const locInput = document.getElementById('loc-input');
+      const submitLoc = () => { if (locInput.value.trim()) changeLocationQuery(locInput.value); };
+      document.getElementById('loc-go')?.addEventListener('click', submitLoc);
+      locInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitLoc(); });
+      document.getElementById('loc-cur')?.addEventListener('click', useCurrentLocation);
+      document.getElementById('btn-home-feed')?.addEventListener('click', () => setViewpoint({ mode: 'home' }));
+
+      // Saved profiles
+      appEl.querySelectorAll('[data-prof-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pr = (cfg.locationProfiles || []).find((p) => p.id === btn.dataset.profId);
+          if (!pr) return;
+          if (pr.radiusMiles) {
+            sendPatch({
+              radiusMiles: pr.radiusMiles,
+              ...(pr.airport ? { airport: pr.airport, showAirport: pr.showAirport ?? true } : { airport: null }),
+            }, true);
+          }
+          setViewpoint({ mode: 'address', label: pr.name, lat: pr.lat, lon: pr.lon });
+        });
+      });
+      appEl.querySelectorAll('[data-prof-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rest = (cfg.locationProfiles || []).filter((p) => p.id !== btn.dataset.profDel);
+          sendPatch({ locationProfiles: rest }, true);
+        });
+      });
+      document.getElementById('btn-save-prof')?.addEventListener('click', () => {
+        const name = (obs.name || '').trim() || formatLatLon(obs.lat, obs.lon);
+        const prof = {
+          id: Date.now().toString(36),
+          name,
+          lat: obs.lat,
+          lon: obs.lon,
+          radiusMiles: cfg.radiusMiles,
+          ...(activeAp ? { airport: activeAp, showAirport: cfg.showAirport } : {}),
+        };
+        const rest = (cfg.locationProfiles || []).filter(
+          (p) => !(Math.abs(p.lat - obs.lat) < 1e-3 && Math.abs(p.lon - obs.lon) < 1e-3)
+        );
+        sendPatch({ locationProfiles: [...rest, prof] }, true);
+      });
+      document.getElementById('btn-center-traffic')?.addEventListener('click', () => {
+        const ac = (snap?.aircraft || []).filter((a) => a.lat != null && a.lon != null);
+        if (!ac.length) return;
+        const lat = ac.reduce((s, a) => s + a.lat, 0) / ac.length;
+        const lon = ac.reduce((s, a) => s + a.lon, 0) / ac.length;
+        setViewpoint({ mode: 'address', label: 'Traffic center', lat, lon });
+      });
+
+      // Airport runways import
+      const apInput = document.getElementById('ap-input');
+      const submitAp = () => { if (apInput.value.trim()) importAirport(apInput.value); };
+      document.getElementById('ap-import')?.addEventListener('click', submitAp);
+      apInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAp(); });
+      document.getElementById('ap-center')?.addEventListener('click', () => {
+        if (!activeAp) return;
+        setViewpoint({
+          mode: 'address',
+          label: activeAp.fullName || activeAp.icao,
+          lat: activeAp.lat,
+          lon: activeAp.lon,
+        });
+      });
+
+      // Segmented controls
+      appEl.querySelectorAll('[data-seg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sendPatch({ [btn.dataset.seg]: btn.dataset.val }, true);
+        });
+      });
+
+      // Toggles
+      appEl.querySelectorAll('[data-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.toggle;
+          if (key.startsWith('const:')) {
+            const cid = key.slice(6);
+            const cur = cfg.constellations[cid] !== false;
+            sendPatch({ constellations: { ...cfg.constellations, [cid]: !cur } }, true);
+          } else {
+            sendPatch({ [key]: !cfg[key] }, true);
+          }
+        });
+      });
+
+      // Field chips
+      appEl.querySelectorAll('[data-field]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.dataset.field;
+          sendPatch({ showFields: { ...cfg.showFields, [k]: !cfg.showFields[k] } }, true);
+        });
+      });
+
+      // Sliders
+      appEl.querySelectorAll('input[data-slider]').forEach((inp) => {
+        const handle = (done) => {
+          const key = inp.dataset.slider;
+          const unit = inp.dataset.unit || '';
+          const raw = parseFloat(inp.value);
+          inp.dataset.dragging = done ? '0' : '1';
+          inp.dataset.fmt = `${inp.value}${unit ? ' ' + unit : ''}`;
+          if (key === 'radiusDist') {
+            sendPatch({ radiusMiles: +convertDistanceToMi(raw, cfg.distanceUnit).toFixed(1) }, done);
+          } else if (key === 'minAlt') {
+            sendPatch({ minAltitudeFt: convertAltitudeToFt(raw, cfg.altitudeUnit) }, done);
+          } else if (key === 'maxAlt') {
+            sendPatch({ maxAltitudeFt: convertAltitudeToFt(raw, cfg.altitudeUnit) }, done);
+          } else {
+            sendPatch({ [key]: raw }, done);
+          }
+          if (done) render();
+        };
+        inp.addEventListener('input', () => handle(false));
+        inp.addEventListener('change', () => handle(true));
+      });
+
+      // Sky time chips
+      document.getElementById('btn-sky-live')?.addEventListener('click', () => {
+        sendPatch({ skyTimeOffsetMin: 0 }, true);
+      });
+      document.getElementById('btn-iss-jump')?.addEventListener('click', (e) => {
+        const off = parseInt(e.currentTarget.dataset.offset, 10) || 0;
+        sendPatch({ skyTimeOffsetMin: Math.max(-720, Math.min(720, off)) }, true);
+      });
+
+      // Palette color inputs
+      appEl.querySelectorAll('input[data-color]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          sendPatch({ palette: { ...cfg.palette, [inp.dataset.color]: inp.value } }, false);
+        });
+      });
+
+      // Reset all to defaults
+      document.getElementById('btn-reset-all')?.addEventListener('click', async () => {
+        try {
+          const r = await fetch('/api/skylight/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const data = await r.json();
+          if (data.sky) onSnapshot(data.sky);
+        } catch {}
+      });
+    }
+
+    function onSnapshot(s) {
+      snap = s;
+      connected = true;
+      if (s.skylight && !patchTimer) {
+        mergeLocal(s.skylight);
+      }
+      render();
+    }
+
+    fetch('/api/sky').then((r) => r.json()).then(onSnapshot).catch(() => render());
+
+    function openSse() {
+      const es = new EventSource('/events');
+      es.addEventListener('sky', (ev) => {
+        try { onSnapshot(JSON.parse(ev.data)); } catch {}
+      });
+      es.onerror = () => {
+        connected = false;
+        updateTopBar();
+        es.close();
+        setTimeout(openSse, 2500);
+      };
+    }
+    openSse();
+  </script>
+</body>
+</html>

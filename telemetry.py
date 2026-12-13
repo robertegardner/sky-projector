@@ -593,6 +593,8 @@ class TelemetryEngine:
         obs = cfg["observer"]
         vp = cfg["viewpoint"]
         proj = cfg["projector"]
+        sl_cfg = cfg.get("skylight") or {}
+        fetch_range = round(max(float(proj["max_range_miles"]), float(sl_cfg.get("radiusMiles") or 6.0) * 1.12), 2)
 
         is_remote_address = (
             vp.get("mode") == "address"
@@ -618,7 +620,7 @@ class TelemetryEngine:
             self.mlat_reader.configure("", 0)
 
             try:
-                src_name, rows = self.remote_sky.fetch_aircraft(active_lat, active_lon, float(proj["max_range_miles"]))
+                src_name, rows = self.remote_sky.fetch_aircraft(active_lat, active_lon, fetch_range)
                 active_sources.append(src_name)
                 for ac in rows:
                     merged[ac["hex"]] = ac
@@ -651,7 +653,7 @@ class TelemetryEngine:
                 base = normalize_url(src["matrix_url"])
                 headers = {"X-API-Key": src["matrix_api_key"]} if src.get("matrix_api_key") else {}
                 try:
-                    radius = proj.get("max_range_miles", 30.0)
+                    radius = fetch_range
                     data = http_get_json(f"{base}/api/aircraft?radius={radius}", headers=headers, timeout=3.5)
                     active_sources.append("Matrix Server")
                     for ac in data.get("aircraft") or []:
@@ -702,7 +704,7 @@ class TelemetryEngine:
         obs_lat = float(effective_obs["lat"])
         obs_lon = float(effective_obs["lon"])
         obs_elev = float(effective_obs["elev_ft"])
-        max_range = float(proj["max_range_miles"])
+        max_range = fetch_range
         min_elev = float(proj["min_elevation_deg"])
         is_dome_mode = proj.get("projection_mode") == "sky"
 
@@ -800,6 +802,17 @@ class TelemetryEngine:
             weather = weather_to_cloud_cover(self._weather_cache, proj["cloud_override"])
         status = "LIVE" if active_sources else ("CALIBRATING" if cal_active else "WAITING")
 
+        custom_ap = sl_cfg.get("airport")
+        if (
+            isinstance(custom_ap, dict)
+            and isinstance(custom_ap.get("lat"), (int, float))
+            and isinstance(custom_ap.get("lon"), (int, float))
+            and haversine_miles(obs_lat, obs_lon, float(custom_ap["lat"]), float(custom_ap["lon"])) <= max(35.0, fetch_range * 1.3)
+        ):
+            active_airport = custom_ap
+        else:
+            active_airport = find_nearest_airport(obs_lat, obs_lon)
+
         snapshot = {
             "ts": round(now, 3),
             "status": status,
@@ -807,10 +820,11 @@ class TelemetryEngine:
             "errors": errors,
             "observer": effective_obs,
             "viewpoint": vp,
-            "airport": find_nearest_airport(obs_lat, obs_lon),
+            "airport": active_airport,
             "astronomy": solar,
             "weather": weather,
             "projector": proj,
+            "skylight": sl_cfg,
             "calibration_active": cal_active,
             "count": len(sky_planes),
             "aircraft": sky_planes,

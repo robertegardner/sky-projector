@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import math
-from typing import Any
+import re
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+OURAIRPORTS_BASE = "https://davidmegginson.github.io/ourairports-data"
+OURAIRPORTS_TTL_SEC = 30 * 24 * 3600
+_CODE_RE = re.compile(r"^[A-Z0-9]{3,4}$")
 
 # Bundled major airports & home regional airport (CGI) for instant offline runway rendering
 BUNDLED_AIRPORTS: list[dict[str, Any]] = [
@@ -174,3 +184,155 @@ def find_nearest_airport(lat: float, lon: float, max_miles: float = 20.0) -> dic
             best_d = d
             best = ap
     return best
+
+
+def _default_get_text(url: str, timeout: float = 35.0) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "sky-projector/1.0 (https://github.com/robertegardner/sky-projector)"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def _cached_ourairports_csv(
+    name: str,
+    cache_dir: Path | None,
+    http_get_text: Callable[[str], str],
+) -> str:
+    cache_path: Path | None = None
+    if cache_dir is not None:
+        our_dir = cache_dir / "ourairports"
+        cache_path = our_dir / name
+        try:
+            if cache_path.is_file() and (time.time() - cache_path.stat().st_mtime) < OURAIRPORTS_TTL_SEC:
+                return cache_path.read_text(encoding="utf-8")
+        except OSError:
+            pass
+
+    url = f"{OURAIRPORTS_BASE}/{name}"
+    try:
+        text = http_get_text(url)
+        if cache_path is not None:
+            try:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
+        return text
+    except Exception as exc:
+        if cache_path is not None and cache_path.is_file():
+            return cache_path.read_text(encoding="utf-8")
+        raise ValueError(f"Airport database download failed ({exc})") from exc
+
+
+def lookup_airport(
+    code: str,
+    cache_dir: str | Path | None = None,
+    http_get_text: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Resolve an airport (with surveyed runway endpoints) by ICAO ('KSFO') or IATA ('SFO')."""
+    q = (code or "").strip().upper()
+    if not _CODE_RE.match(q):
+        raise ValueError("Enter a 3- or 4-letter ICAO (KSFO) or IATA (SFO) airport code")
+
+    for ap in BUNDLED_AIRPORTS:
+        if ap["icao"].upper() == q or ap["name"].upper() == q:
+            return ap
+
+    cdir = Path(cache_dir) if cache_dir is not None else None
+    getter = http_get_text or _default_get_text
+
+    airports_csv = _cached_ourairports_csv("airports.csv", cdir, getter)
+    lines = airports_csv.splitlines()
+    if not lines:
+        raise ValueError("Empty OurAirports airports.csv")
+    header = next(csv.reader([lines[0]]))
+    idx_ident = header.index("ident")
+    idx_name = header.index("name")
+    idx_lat = header.index("latitude_deg")
+    idx_lon = header.index("longitude_deg")
+    idx_icao = header.index("icao_code") if "icao_code" in header else -1
+    idx_iata = header.index("iata_code") if "iata_code" in header else -1
+
+    matched_row: list[str] | None = None
+    for raw_line in lines[1:]:
+        if q not in raw_line:
+            continue
+        row = next(csv.reader([raw_line]))
+        if len(row) <= max(idx_ident, idx_lat, idx_lon):
+            continue
+        if row[idx_ident].upper() == q:
+            matched_row = row
+            break
+        if matched_row is None:
+            if (idx_icao >= 0 and len(row) > idx_icao and row[idx_icao].upper() == q) or (
+                idx_iata >= 0 and len(row) > idx_iata and row[idx_iata].upper() == q
+            ):
+                matched_row = row
+
+    if matched_row is None:
+        raise ValueError(f'No airport found for "{q}"')
+
+    ident = matched_row[idx_ident]
+    try:
+        lat = float(matched_row[idx_lat])
+        lon = float(matched_row[idx_lon])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{ident} has no valid coordinates in OurAirports") from exc
+
+    runways_csv = _cached_ourairports_csv("runways.csv", cdir, getter)
+    r_lines = runways_csv.splitlines()
+    if not r_lines:
+        raise ValueError("Empty OurAirports runways.csv")
+    rh = next(csv.reader([r_lines[0]]))
+    c_ap = rh.index("airport_ident")
+    c_closed = rh.index("closed")
+    c_width = rh.index("width_ft")
+    c_le_id = rh.index("le_ident")
+    c_le_lat = rh.index("le_latitude_deg")
+    c_le_lon = rh.index("le_longitude_deg")
+    c_he_id = rh.index("he_ident")
+    c_he_lat = rh.index("he_latitude_deg")
+    c_he_lon = rh.index("he_longitude_deg")
+
+    runways: list[dict[str, Any]] = []
+    for raw_line in r_lines[1:]:
+        if ident not in raw_line:
+            continue
+        r = next(csv.reader(io.StringIO(raw_line)))
+        if len(r) <= max(c_ap, c_closed, c_he_lon):
+            continue
+        if r[c_ap] != ident or r[c_closed] == "1":
+            continue
+        try:
+            le_lat, le_lon = float(r[c_le_lat]), float(r[c_le_lon])
+            he_lat, he_lon = float(r[c_he_lat]), float(r[c_he_lon])
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (le_lat, le_lon, he_lat, he_lon)):
+            continue
+        try:
+            width_ft = float(r[c_width]) if r[c_width] else 100.0
+        except (TypeError, ValueError):
+            width_ft = 100.0
+        runways.append({
+            "leIdent": r[c_le_id] or "?",
+            "heIdent": r[c_he_id] or "?",
+            "le": [le_lat, le_lon],
+            "he": [he_lat, he_lon],
+            "widthFt": width_ft if width_ft > 0 else 100.0,
+        })
+
+    if not runways:
+        raise ValueError(f"OurAirports has no surveyed runway endpoints for {ident}")
+
+    iata = matched_row[idx_iata] if (idx_iata >= 0 and len(matched_row) > idx_iata) else ""
+    return {
+        "icao": ident,
+        "name": iata or ident,
+        "fullName": matched_row[idx_name],
+        "lat": lat,
+        "lon": lon,
+        "runways": runways,
+    }

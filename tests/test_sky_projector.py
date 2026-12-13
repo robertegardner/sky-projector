@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from airports_data import lookup_airport
 from astronomy import (
     apply_time_override,
     bearing_deg,
@@ -394,8 +395,71 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 self.assertIn("VerbatimSkylightRenderer", cmp_html)
                 sl_html = urllib.request.urlopen(f"{base}/skylight").read().decode("utf-8")
                 self.assertIn("skylight-canvas", sl_html)
+                self.assertIn("plane-card", sl_html)
+                sl_ctrl = urllib.request.urlopen(f"{base}/skylight/control").read().decode("utf-8")
+                self.assertIn("Ceiling Tracker", sl_ctrl)
+                self.assertIn("Planetarium mode", sl_ctrl)
                 three_js = urllib.request.urlopen(f"{base}/static/vendor/three.module.min.js").read()
                 self.assertGreater(len(three_js), 500_000)
+
+                # Verify bundled /api/airport and /api/tle endpoints for Skylight replica
+                sfo_ap = json.loads(urllib.request.urlopen(f"{base}/api/airport?code=KSFO").read().decode("utf-8"))
+                self.assertEqual(sfo_ap["name"], "SFO")
+                self.assertGreaterEqual(len(sfo_ap["runways"]), 4)
+                tles = json.loads(urllib.request.urlopen(f"{base}/api/tle").read().decode("utf-8"))
+                self.assertTrue(any("ISS" in t["name"] for t in tles))
+
+                # Verify OurAirports CSV parser for non-bundled worldwide airports
+                def fake_ourairports_get(url: str) -> str:
+                    if url.endswith("airports.csv"):
+                        return (
+                            "id,ident,type,name,latitude_deg,longitude_deg,icao_code,iata_code\n"
+                            '1,EDDF,large_airport,"Frankfurt am Main Airport",50.0333,8.5705,EDDF,FRA\n'
+                        )
+                    if url.endswith("runways.csv"):
+                        return (
+                            "id,airport_ref,airport_ident,length_ft,width_ft,surface,lighted,closed,"
+                            "le_ident,le_latitude_deg,le_longitude_deg,he_ident,he_latitude_deg,he_longitude_deg\n"
+                            "10,1,EDDF,13123,197,ASP,1,0,07C,50.0326,8.5346,25C,50.0451,8.5870\n"
+                        )
+                    raise AssertionError(url)
+
+                eddf = lookup_airport("FRA", cache_dir=Path(tmp), http_get_text=fake_ourairports_get)
+                self.assertEqual(eddf["icao"], "EDDF")
+                self.assertEqual(eddf["name"], "FRA")
+                self.assertEqual(len(eddf["runways"]), 1)
+
+                # Verify Skylight config patch & reset preserve data source credentials
+                sl_req = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=json.dumps({
+                        "skylight": {
+                            "theme": "focus",
+                            "radiusMiles": 8.5,
+                            "labelRotationDeg": 180,
+                            "skyTimeOffsetMin": 120,
+                        }
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(sl_req) as resp:
+                    sl_body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(sl_body["sky"]["skylight"]["theme"], "focus")
+                self.assertAlmostEqual(sl_body["sky"]["skylight"]["radiusMiles"], 8.5)
+                self.assertEqual(sl_body["sky"]["skylight"]["labelRotationDeg"], 180.0)
+                self.assertEqual(sl_body["sky"]["skylight"]["skyTimeOffsetMin"], 120)
+
+                rst_req = urllib.request.Request(
+                    f"{base}/api/skylight/reset",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(rst_req) as resp:
+                    rst_body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(rst_body["sky"]["skylight"]["theme"], "ambient")
+                self.assertEqual(rst_body["sky"]["skylight"]["skyTimeOffsetMin"], 0)
 
                 # Configure Matrix Server via POST /api/config
                 req = urllib.request.Request(

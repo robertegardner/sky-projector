@@ -133,7 +133,8 @@
       <button onclick="patchRight({visual_style:'photoreal', sky_mode:'full_sky', projection_mode:'map'})">3D + Sky Clouds</button>
       <button class="cta" onclick="applySkylightToMain()">Use Skylight Preset on Main /</button>
       <a class="btn" href="/skylight">Fullscreen Skylight</a>
-      <a class="btn" href="/control">Control</a>
+      <a class="btn" href="/skylight/control">Skylight Control</a>
+      <a class="btn" href="/control">3D Control</a>
     </div>
   </header>
 
@@ -179,7 +180,10 @@
       await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projector: { max_range_miles: miles } }),
+        body: JSON.stringify({
+          projector: { max_range_miles: miles },
+          skylight: { radiusMiles: miles },
+        }),
       });
     };
 

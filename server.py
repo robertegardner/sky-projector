@@ -28,17 +28,67 @@ import os
 import queue
 import socket
 import threading
+import time
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from airports_data import lookup_airport
 from config_store import ConfigStore
 from telemetry import TelemetryEngine
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
+
+_FALLBACK_TLES: list[dict[str, str]] = [
+    {
+        "name": "ISS (ZARYA)",
+        "line1": "1 25544U 98067A   26347.51000000  .00016717  00000+0  30000-3 0  9995",
+        "line2": "2 25544  51.6412 184.2150 0005120  92.3400 267.8100 15.49815000485001",
+    },
+    {
+        "name": "CSS (TIANHE)",
+        "line1": "1 48274U 21035A   26347.51000000  .00021000  00000+0  25000-3 0  9992",
+        "line2": "2 48274  41.4740  64.1200 0006200 140.2000 219.9000 15.60500000321008",
+    },
+]
+_TLE_CACHE: dict[str, Any] = {"ts": 0.0, "tles": _FALLBACK_TLES}
+_TLE_LOCK = threading.Lock()
+
+
+def _fetch_station_tles() -> list[dict[str, str]]:
+    now = time.time()
+    with _TLE_LOCK:
+        if now - _TLE_CACHE["ts"] < 6 * 3600 and _TLE_CACHE["tles"]:
+            return _TLE_CACHE["tles"]
+    try:
+        req = urllib.request.Request(
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle",
+            headers={"User-Agent": "sky-projector/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
+            lines = [ln.strip() for ln in resp.read().decode("utf-8", errors="replace").splitlines() if ln.strip()]
+        parsed: list[dict[str, str]] = []
+        i = 0
+        while i + 2 < len(lines):
+            if lines[i + 1].startswith("1 ") and lines[i + 2].startswith("2 "):
+                parsed.append({"name": lines[i], "line1": lines[i + 1], "line2": lines[i + 2]})
+                i += 3
+            else:
+                i += 1
+        if parsed:
+            with _TLE_LOCK:
+                _TLE_CACHE["ts"] = now
+                _TLE_CACHE["tles"] = parsed[:24]
+            return _TLE_CACHE["tles"]
+    except Exception:
+        pass
+    with _TLE_LOCK:
+        _TLE_CACHE["ts"] = now
+        return _TLE_CACHE["tles"]
 
 
 class EventBroker:
@@ -164,6 +214,9 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
         if path == "/skylight":
             self._send_file(STATIC_DIR / "skylight.html")
             return
+        if path in ("/skylight/control", "/skylight-control"):
+            self._send_file(STATIC_DIR / "skylight_control.html")
+            return
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             self._send_file(STATIC_DIR / rel)
@@ -190,6 +243,23 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc), "results": []}, status=502)
             return
+        if path == "/api/airport":
+            qs = parse_qs(parsed.query)
+            code = (qs.get("code") or [""])[0].strip()
+            if not code:
+                self._send_json({"error": "missing query parameter code"}, status=400)
+                return
+            try:
+                ap = lookup_airport(code, cache_dir=self.server.config_store.path.parent)
+                self._send_json(ap)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, status=404)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=502)
+            return
+        if path == "/api/tle":
+            self._send_json(_fetch_station_tles())
+            return
         if path == "/events":
             self._handle_sse()
             return
@@ -203,6 +273,12 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             self.server.config_store.update(body)
+            snap = self.server.telemetry.poll_once()
+            self._send_json({"ok": True, "config": self.server.config_store.get_public(), "sky": snap})
+            return
+
+        if path == "/api/skylight/reset":
+            self.server.config_store.reset_skylight()
             snap = self.server.telemetry.poll_once()
             self._send_json({"ok": True, "config": self.server.config_store.get_public(), "sky": snap})
             return

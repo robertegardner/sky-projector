@@ -64,6 +64,84 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "calibration_grid": False,
         "brightness": 1.0,
     },
+    "skylight": {
+        "radiusMiles": 6.0,
+        "locationProfiles": [
+            {"id": "sfo", "name": "SFO · San Francisco", "lat": 37.6213, "lon": -122.3790, "radiusMiles": 6.0},
+            {"id": "ord", "name": "ORD · Chicago", "lat": 41.9786, "lon": -87.9048, "radiusMiles": 7.0},
+            {"id": "jfk", "name": "JFK · New York", "lat": 40.6413, "lon": -73.7781, "radiusMiles": 7.0},
+            {"id": "lax", "name": "LAX · Los Angeles", "lat": 33.9416, "lon": -118.4085, "radiusMiles": 7.0},
+            {"id": "lhr", "name": "LHR · London", "lat": 51.4700, "lon": -0.4543, "radiusMiles": 7.0},
+        ],
+        "rotationDeg": 0.0,
+        "mirrorX": True,
+        "mirrorY": False,
+        "labelRotationDeg": 0.0,
+        "projectionMode": "map",  # map | sky
+        "minAltitudeFt": 100,
+        "maxAltitudeFt": 60000,
+        "hideOnGround": True,
+        "interpolate": True,
+        "maxExtrapolationSec": 5.0,
+        "staleSec": 20.0,
+        "smoothing": 0.18,
+        "maxFps": 0,
+        "theme": "ambient",  # ambient | telemetry | focus
+        "palette": {
+            "bg": "#000000",
+            "glyph": "#E8ECFF",
+            "trail": "#6B7280",
+            "accent": "#9B7ECF",
+            "warn": "#FF5A47",
+            "grid": "#3A4256",
+            "text": "#AEB6C6",
+        },
+        "glyphSizePx": 22,
+        "altitudeColor": True,
+        "trailSeconds": 45,
+        "brightness": 1.0,
+        "labelDensity": "all",  # all | nearestN | nearestOnly
+        "nearestN": 5,
+        "showFields": {
+            "name": True,
+            "type": True,
+            "altitude": True,
+            "speed": True,
+            "verticalRate": False,
+            "destination": True,
+            "registration": False,
+        },
+        "nameDisplay": "flight",  # airline | flight
+        "locationDisplay": "name",  # name | iata
+        "speedUnit": "kt",  # kt | mph | kmh
+        "altitudeUnit": "ft",  # ft | m
+        "distanceUnit": "mi",  # mi | km
+        "rangeRings": True,
+        "compass": True,
+        "highlightEmergency": True,
+        "showAirport": True,
+        "airport": None,
+        "showHud": False,
+        "planetariumMode": False,
+        "showStars": True,
+        "showSun": True,
+        "showMoon": True,
+        "showSatellites": True,
+        "satelliteLabels": False,
+        "showPlanets": True,
+        "constellations": {
+            "orion": True,
+            "ursa_major": True,
+            "cassiopeia": True,
+            "summer_triangle": True,
+            "winter_triangle": True,
+        },
+        "starMagLimit": 2.6,
+        "starLabelMagLimit": 0.3,
+        "skyTimeOffsetMin": 0,
+        "showDestArc": True,
+        "showRouteDetail": True,
+    },
 }
 
 
@@ -166,6 +244,119 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     proj["calibration_grid"] = bool(proj.get("calibration_grid", False))
     proj["brightness"] = _clamp(proj.get("brightness"), 0.25, 1.5, 1.0)
 
+    sl = merged["skylight"]
+    sl["radiusMiles"] = _clamp(sl.get("radiusMiles"), 0.5, 100.0, 6.0)
+    try:
+        r_deg = float(sl.get("rotationDeg", 0.0))
+        sl["rotationDeg"] = (r_deg % 360.0) if r_deg == r_deg else 0.0
+    except (TypeError, ValueError):
+        sl["rotationDeg"] = 0.0
+    try:
+        lr_deg = float(sl.get("labelRotationDeg", 0.0))
+        sl["labelRotationDeg"] = (lr_deg % 360.0) if lr_deg == lr_deg else 0.0
+    except (TypeError, ValueError):
+        sl["labelRotationDeg"] = 0.0
+    sl["mirrorX"] = bool(sl.get("mirrorX", True))
+    sl["mirrorY"] = bool(sl.get("mirrorY", False))
+    if sl.get("projectionMode") not in ("map", "sky"):
+        sl["projectionMode"] = "map"
+    sl["minAltitudeFt"] = int(_clamp(sl.get("minAltitudeFt"), 0, 50000, 100))
+    sl["maxAltitudeFt"] = int(_clamp(sl.get("maxAltitudeFt"), 500, 70000, 60000))
+    sl["hideOnGround"] = bool(sl.get("hideOnGround", True))
+    sl["interpolate"] = bool(sl.get("interpolate", True))
+    sl["maxExtrapolationSec"] = _clamp(sl.get("maxExtrapolationSec"), 0.0, 15.0, 5.0)
+    sl["staleSec"] = _clamp(sl.get("staleSec"), 5.0, 90.0, 20.0)
+    sl["smoothing"] = _clamp(sl.get("smoothing"), 0.0, 0.95, 0.18)
+    sl["maxFps"] = int(_clamp(sl.get("maxFps"), 0, 144, 0))
+    if sl.get("theme") not in ("ambient", "telemetry", "focus"):
+        sl["theme"] = "ambient"
+    sl["glyphSizePx"] = int(_clamp(sl.get("glyphSizePx"), 6, 48, 22))
+    sl["altitudeColor"] = bool(sl.get("altitudeColor", True))
+    sl["trailSeconds"] = int(_clamp(sl.get("trailSeconds"), 0, 180, 45))
+    sl["brightness"] = _clamp(sl.get("brightness"), 0.1, 1.0, 1.0)
+    if sl.get("labelDensity") not in ("all", "nearestN", "nearestOnly"):
+        sl["labelDensity"] = "all"
+    sl["nearestN"] = int(_clamp(sl.get("nearestN"), 1, 30, 5))
+    if sl.get("nameDisplay") not in ("airline", "flight"):
+        sl["nameDisplay"] = "flight"
+    if sl.get("locationDisplay") not in ("name", "iata"):
+        sl["locationDisplay"] = "name"
+    if sl.get("speedUnit") not in ("kt", "mph", "kmh"):
+        sl["speedUnit"] = "kt"
+    if sl.get("altitudeUnit") not in ("ft", "m"):
+        sl["altitudeUnit"] = "ft"
+    if sl.get("distanceUnit") not in ("mi", "km"):
+        sl["distanceUnit"] = "mi"
+    sl["rangeRings"] = bool(sl.get("rangeRings", True))
+    sl["compass"] = bool(sl.get("compass", True))
+    sl["highlightEmergency"] = bool(sl.get("highlightEmergency", True))
+    sl["showAirport"] = bool(sl.get("showAirport", True))
+    sl["showHud"] = bool(sl.get("showHud", False))
+    sl["planetariumMode"] = bool(sl.get("planetariumMode", False))
+    sl["showStars"] = bool(sl.get("showStars", True))
+    sl["showSun"] = bool(sl.get("showSun", True))
+    sl["showMoon"] = bool(sl.get("showMoon", True))
+    sl["showSatellites"] = bool(sl.get("showSatellites", True))
+    sl["satelliteLabels"] = bool(sl.get("satelliteLabels", False))
+    sl["showPlanets"] = bool(sl.get("showPlanets", True))
+    sl["starMagLimit"] = _clamp(sl.get("starMagLimit"), 0.5, 4.5, 2.6)
+    sl["starLabelMagLimit"] = _clamp(sl.get("starLabelMagLimit"), -1.5, 3.5, 0.3)
+    sl["skyTimeOffsetMin"] = int(_clamp(sl.get("skyTimeOffsetMin"), -720, 720, 0))
+    sl["showDestArc"] = bool(sl.get("showDestArc", True))
+    sl["showRouteDetail"] = bool(sl.get("showRouteDetail", True))
+
+    sf = sl.get("showFields")
+    if isinstance(sf, dict):
+        for k, dflt in DEFAULT_CONFIG["skylight"]["showFields"].items():
+            sf[k] = bool(sf.get(k, dflt))
+    else:
+        sl["showFields"] = copy.deepcopy(DEFAULT_CONFIG["skylight"]["showFields"])
+
+    pal = sl.get("palette")
+    if isinstance(pal, dict):
+        for k, dflt in DEFAULT_CONFIG["skylight"]["palette"].items():
+            val = str(pal.get(k) or dflt).strip()
+            pal[k] = val if (val.startswith("#") and len(val) in (4, 7)) else dflt
+    else:
+        sl["palette"] = copy.deepcopy(DEFAULT_CONFIG["skylight"]["palette"])
+
+    consts = sl.get("constellations")
+    if isinstance(consts, dict):
+        sl["constellations"] = {str(k): bool(v) for k, v in consts.items()}
+    else:
+        sl["constellations"] = copy.deepcopy(DEFAULT_CONFIG["skylight"]["constellations"])
+
+    raw_profiles = sl.get("locationProfiles")
+    if isinstance(raw_profiles, list):
+        clean_profiles = []
+        for item in raw_profiles[:24]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                plat = _clamp(item["lat"], -90.0, 90.0, 0.0)
+                plon = _clamp(item["lon"], -180.0, 180.0, 0.0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            prof: dict[str, Any] = {
+                "id": str(item.get("id") or f"p{len(clean_profiles)}"),
+                "name": str(item.get("name") or f"{plat:.3f}, {plon:.3f}").strip(),
+                "lat": plat,
+                "lon": plon,
+                "radiusMiles": _clamp(item.get("radiusMiles"), 0.5, 100.0, 6.0),
+            }
+            if isinstance(item.get("airport"), dict):
+                prof["airport"] = item["airport"]
+            if "showAirport" in item:
+                prof["showAirport"] = bool(item["showAirport"])
+            clean_profiles.append(prof)
+        sl["locationProfiles"] = clean_profiles
+    else:
+        sl["locationProfiles"] = copy.deepcopy(DEFAULT_CONFIG["skylight"]["locationProfiles"])
+
+    ap = sl.get("airport")
+    if not (isinstance(ap, dict) and isinstance(ap.get("runways"), list) and "lat" in ap and "lon" in ap):
+        sl["airport"] = None
+
     return merged
 
 
@@ -248,6 +439,13 @@ class ConfigStore:
                 src_patch["matrix_api_key"] = self._cfg["sources"].get("matrix_api_key", "")
 
             self._cfg = _sanitize_config(_deep_merge(self._cfg, patch_copy))
+            self._save_locked()
+            return copy.deepcopy(self._cfg)
+
+    def reset_skylight(self) -> dict[str, Any]:
+        """Reset only the Skylight display settings back to defaults while preserving data sources."""
+        with self._lock:
+            self._cfg["skylight"] = copy.deepcopy(DEFAULT_CONFIG["skylight"])
             self._save_locked()
             return copy.deepcopy(self._cfg)
 
