@@ -588,7 +588,8 @@ class SkyProjectorTestSuite(unittest.TestCase):
                 with urllib.request.urlopen(sp_req) as resp:
                     sp_body = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(sp_body["ok"])
-                self.assertEqual(sp_body["config"]["projector"]["projection_mode"], "spotter")
+                self.assertEqual(sp_body["config"]["projector"]["projection_mode"], "flyover")
+                self.assertEqual(sp_body["config"]["projector"]["sky_mode"], "true_black")
                 self.assertEqual(sp_body["config"]["projector"]["visual_style"], "photoreal")
                 self.assertAlmostEqual(sp_body["config"]["skylight"]["radiusMiles"], 2.5)
                 self.assertEqual(sp_body["config"]["skylight"]["projectionMode"], "sky")

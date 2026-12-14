@@ -172,6 +172,16 @@ class CeilingProjectorApp {
 
         this.craftNodes = new Map();
 
+        // Fixed-Zenith 3D Perspective Camera & Group for Life-Size Ceiling Underbelly Flyover ('flyover' mode)
+        this.flyoverCamera = new THREE.PerspectiveCamera(68, window.innerWidth / Math.max(1, window.innerHeight), 1.0, 6000);
+        this.flyoverCamera.position.set(0, 0, 0);
+        this.flyoverCamera.up.set(0, 0, -1);
+        this.flyoverCamera.lookAt(0, 1000, 0);
+        this.flyoverGroup = new THREE.Group();
+        this.flyoverGroup.visible = false;
+        this.craftScene.add(this.flyoverGroup);
+        this.flyoverCraftNodes = new Map();
+
         // Skylight animation engine state
         this.tracks = new Map();
         this.hoveredHex = null;
@@ -360,27 +370,35 @@ class CeilingProjectorApp {
                     next === 'skylight' ? 'Style: Skylight Luminous' : 'Style: Photorealistic Airframe'
                 );
             } else if (k === 'p') {
-                const order = ['map', 'sky', 'spotter'];
+                const order = ['map', 'sky', 'flyover', 'spotter'];
                 const cur = this.projectorCfg.projection_mode || 'map';
                 const next = order[(order.indexOf(cur) + 1) % order.length];
                 const labels = {
                     map: 'Projection: Flat Sky Plan (Straight Paths)',
                     sky: 'Projection: Look-Up Sky Dome',
-                    spotter: 'Projection: 3D Runway Spotter (First-Person Approach)',
+                    flyover: 'Projection: Life-Size 3D Ceiling Underbelly Flyover',
+                    spotter: 'Projection: 3D Horizon Spotter (Monitor View)',
                 };
                 this._spotterManualOverride = false;
                 this._spotterManualFov = null;
                 this._pushProjectorPatch({ projection_mode: next }, labels[next]);
             } else if (k === 's') {
-                const next = this._isSpotterActive() ? 'map' : 'spotter';
-                this._spotterManualOverride = false;
-                this._spotterManualFov = null;
+                const isFly = this._isFlyoverActive();
+                const next = isFly ? 'map' : 'flyover';
                 this._pushProjectorPatch(
                     {
                         projection_mode: next,
-                        ...(next === 'spotter' ? { visual_style: 'photoreal', sky_mode: 'full_sky', min_elevation_deg: 0 } : {}),
+                        ...(next === 'flyover' ? {
+                            visual_style: 'photoreal',
+                            sky_mode: 'true_black',
+                            min_elevation_deg: 0,
+                            trail_seconds: 0,
+                            show_spotlight: false,
+                        } : {}),
                     },
-                    next === 'spotter' ? '3D Runway Spotter Mode ON' : 'Ceiling Projection Mode'
+                    next === 'flyover'
+                        ? 'Life-Size 3D Ceiling Flyover ON (Pure Black Ceiling)'
+                        : 'Flat Sky Plan Ceiling Mode'
                 );
             } else if (e.key === ' ' && this._isSpotterActive()) {
                 e.preventDefault();
@@ -796,6 +814,10 @@ class CeilingProjectorApp {
         return window.location.pathname === '/spotter' || this.projectorCfg.projection_mode === 'spotter';
     }
 
+    _isFlyoverActive() {
+        return !this._isSpotterActive() && this.projectorCfg.projection_mode === 'flyover';
+    }
+
     _applyOpticalTransforms() {
         const cfg = this.projectorCfg;
 
@@ -836,12 +858,20 @@ class CeilingProjectorApp {
         this._elapsed += dt;
 
         if (this._isSpotterActive()) {
+            this.flyoverGroup.visible = false;
             this._animateSpotter3D(nowMs, dt);
             return;
         }
         if (this.spotterWorldGroup.visible) {
             this.spotterWorldGroup.visible = false;
             this._applyOpticalTransforms();
+        }
+        if (this._isFlyoverActive()) {
+            this._animateCeilingFlyover3D(nowMs, dt);
+            return;
+        }
+        if (this.flyoverGroup.visible) {
+            this.flyoverGroup.visible = false;
         }
 
         const cfg = this.projectorCfg;
@@ -1243,6 +1273,9 @@ class CeilingProjectorApp {
         for (const hex of Array.from(this.worldCraftNodes.keys())) {
             this._removeCraftNode(hex);
         }
+        for (const hex of Array.from(this.flyoverCraftNodes.keys())) {
+            this._removeCraftNode(hex);
+        }
     }
 
     _removeCraftNode(hex) {
@@ -1256,6 +1289,29 @@ class CeilingProjectorApp {
             this.spotterWorldGroup.remove(wEntry.model.root);
             this.worldCraftNodes.delete(hex);
         }
+        const fEntry = this.flyoverCraftNodes.get(hex);
+        if (fEntry) {
+            this.flyoverGroup.remove(fEntry.model.root);
+            this.flyoverCraftNodes.delete(hex);
+        }
+    }
+
+    _ensureFlyoverCraftNode(tr) {
+        const liveryKey = resolveLiveryKey(tr.data.callsign, tr.data.airline, tr.hex);
+        const modelKey = `${tr.lockedFamily}|${liveryKey}|${tr.data.aircraft_type || ''}`;
+        let entry = this.flyoverCraftNodes.get(tr.hex);
+        if (entry && entry.modelKey !== modelKey) {
+            this.flyoverGroup.remove(entry.model.root);
+            this.flyoverCraftNodes.delete(tr.hex);
+            entry = null;
+        }
+        if (!entry) {
+            const model = createAircraftModel(tr.data, tr.lockedFamily);
+            this.flyoverGroup.add(model.root);
+            entry = { model, modelKey };
+            this.flyoverCraftNodes.set(tr.hex, entry);
+        }
+        return entry;
     }
 
     _ensureWorldCraftNode(tr) {
@@ -1824,6 +1880,259 @@ class CeilingProjectorApp {
             ctx.fillText(lbl, cx + dx * 1.045, cy + dy * 1.045);
         }
         ctx.restore();
+    }
+
+    // ── Fixed-Zenith Life-Size 3D Ceiling Underbelly Flyover Mode ('flyover') ────────────
+
+    _animateCeilingFlyover3D(nowMs, dt) {
+        const cfg = this.projectorCfg;
+        const astronomy = this.latestSky?.astronomy;
+        const weather = this.latestSky?.weather;
+        const obsElevFt = this.latestSky?.observer?.elev_ft || 0;
+        const trueBlack = cfg.sky_mode === 'true_black';
+        const brightness = cfg.brightness ?? 1.0;
+        const sunElev = astronomy?.sun_elevation_deg ?? -25.0;
+        const nightIntensity = trueBlack ? 1.0 : THREE.MathUtils.clamp((-sunElev + 10.0) / 22.0, 0.0, 1.0);
+
+        // 1. Background: Pure #000000 Black Ceiling (invisible projector border!) or Zenith Overhead Clouds
+        this.skyDome.update(this._elapsed, astronomy, weather, cfg);
+        this.skyDome.stars.visible = false;
+        this.glCanvas.style.visibility = trueBlack ? 'hidden' : 'visible';
+        if (!trueBlack) {
+            this.renderer.render(this.scene, this.camera);
+        }
+
+        // 2. Middle Layer (#sky-canvas): Whisper-faint twinkling stars BEHIND the opaque 3D aircraft!
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.w, this.h);
+
+        const vFov = THREE.MathUtils.clamp(cfg.fov_deg || 68, 42, 115);
+        const projOpts = {
+            cx: this.w * 0.5,
+            cy: this.h * 0.5,
+            fieldRadiusPx: Math.min(this.w, this.h) * 0.47,
+            northOffsetDeg: cfg.north_offset_deg || 0,
+            mirrorX: Boolean(cfg.mirror_x),
+            mirrorY: Boolean(cfg.mirror_y),
+            fovDeg: vFov,
+            maxRangeMiles: cfg.max_range_miles || 2.2,
+        };
+        this._drawCelestialSky(ctx, astronomy, cfg, projOpts, brightness, nightIntensity, trueBlack);
+
+        if (cfg.calibration_grid) {
+            this._drawCompassAndRings(ctx, cfg, projOpts, brightness);
+        }
+
+        // 3. Top Layer (#craft-canvas, alpha: true): Fixed-Zenith 3D Perspective Camera looking STRAIGHT UP (+Y)
+        this.craftCanvas.style.visibility = 'visible';
+        this.flyoverGroup.visible = true;
+        for (const e of this.craftNodes.values()) {
+            e.screenPivot.visible = false;
+        }
+
+        const aspect = this.w / Math.max(1, this.h);
+        if (Math.abs(this.flyoverCamera.fov - vFov) > 0.05 || Math.abs(this.flyoverCamera.aspect - aspect) > 0.001) {
+            this.flyoverCamera.fov = vFov;
+            this.flyoverCamera.aspect = aspect;
+            this.flyoverCamera.updateProjectionMatrix();
+        }
+        this.flyoverCamera.position.set(0, 0, 0);
+        this.flyoverCamera.up.set(0, 0, -1);
+        this.flyoverCamera.lookAt(0, 1000, 0);
+
+        // Dramatic ground-bounce + raking underside architectural PBR lighting on pure black ceiling
+        this.craftSunLight.position.set(-280, -440, -220);
+        this.craftRimLight.position.set(360, -190, 260);
+        if (trueBlack) {
+            this.craftSunLight.intensity = 2.05 * brightness;
+            this.craftRimLight.intensity = 1.10 * brightness;
+            this.craftHemiLight.intensity = 0.62 * brightness;
+        } else {
+            const dayFactor = 1.0 - nightIntensity;
+            this.craftSunLight.intensity = (1.65 + 1.15 * dayFactor) * brightness;
+            this.craftRimLight.intensity = 0.95 * brightness;
+            this.craftHemiLight.intensity = (0.75 + 0.45 * dayFactor) * brightness;
+        }
+
+        // Ceiling corridor mapping:
+        //   - At ~180 ft (55 m) AGL on short final and scale_boost=1.0, visual height y3 ≈ 56 m,
+        //     so a 35.8 m Boeing 737 spans ~45-50% of the ceiling overhead!
+        //   - Horizontal ground corridor (~750 m half-width at max_range_miles=2.2) maps across the
+        //     ceiling cone so a 140 kt landing jet glides smoothly across your ceiling for ~16-18s
+        //     with full 3D perspective foreshortening (nose/gear/headlights entering -> massive belly overhead -> tail/exhaust exiting)!
+        const rawBoost = cfg.scale_boost ?? 1.0;
+        const scaleMult = THREE.MathUtils.clamp(rawBoost > 3.2 ? rawBoost / 6.0 : rawBoost, 0.4, 2.8);
+        const halfVRad = (vFov * 0.5) * DEG_TO_RAD;
+        const diagTan = Math.hypot(Math.tan(halfVRad) * aspect, Math.tan(halfVRad));
+        const refY = 58.0 / scaleMult;
+        const ceilDiagM = refY * diagTan;
+        const corridorHalfM = Math.max(420, Math.min(8000, (cfg.max_range_miles || 2.2) * 355));
+        const horizScale = ceilDiagM / corridorHalfM;
+
+        const northRad = (cfg.north_offset_deg || 0) * DEG_TO_RAD;
+        const cosN = Math.cos(northRad);
+        const sinN = Math.sin(northRad);
+        const mx = Boolean(cfg.mirror_x);
+        const my = Boolean(cfg.mirror_y);
+
+        const nowSec = nowMs * 0.001;
+        const renderSec = nowSec - RENDER_DELAY_SEC;
+        const activeHexes = new Set();
+        const labelTargets = [];
+
+        for (const [hex, tr] of this.tracks.entries()) {
+            let stale = nowSec - tr.lastSeenSec;
+            if (this._sourceDownAtSec !== null) {
+                stale = Math.max(0, stale - (nowSec - this._sourceDownAtSec));
+            }
+            if (stale > STALE_SEC) {
+                this.tracks.delete(hex);
+                this._removeCraftNode(hex);
+                if (this.selectedHex === hex) this.selectedHex = null;
+                continue;
+            }
+
+            const sample = this._sampleTrack(tr, renderSec);
+            if (!sample) continue;
+            const groundDistM = Math.hypot(sample.eastM, sample.northM);
+            if (groundDistM > corridorHalfM * 1.45) continue;
+
+            const aglM = Math.max(12, sample.upM);
+            const aglFt = aglM / 0.3048;
+            const y3 = (56.0 * Math.pow(Math.max(36, aglM) / 56.0, 0.56)) / scaleMult;
+
+            // Rotate & mirror ground meters into ceiling-aligned coordinates (+screenRight, +screenUp)
+            let sRight = (sample.eastM * cosN - sample.northM * sinN) * horizScale;
+            let sUp = (sample.eastM * sinN + sample.northM * cosN) * horizScale;
+            if (mx) sRight = -sRight;
+            if (my) sUp = -sUp;
+
+            // Camera at (0,0,0) looking +Y with up=(0,0,-1) has +screenRight = -worldX and +screenUp = -worldZ
+            const worldX = -sRight;
+            const worldZ = -sUp;
+
+            // Check if within or near the ceiling frustum
+            const maxX = y3 * Math.tan(halfVRad) * aspect * 1.38;
+            const maxZ = y3 * Math.tan(halfVRad) * 1.38;
+            if (Math.abs(worldX) > maxX + 26 || Math.abs(worldZ) > maxZ + 26) continue;
+
+            activeHexes.add(hex);
+            const fEntry = this._ensureFlyoverCraftNode(tr);
+            fEntry.model.root.visible = true;
+            fEntry.model.root.position.set(worldX, y3, worldZ);
+
+            const rawHdg = sample.trackDeg ?? tr.data.heading ?? 0;
+            if (tr.flyHdgDeg == null) {
+                tr.flyHdgDeg = rawHdg;
+            } else {
+                const diff = ((rawHdg - tr.flyHdgDeg + 540) % 360) - 180;
+                const step = diff * Math.min(1, dt * 4.5);
+                tr.flyHdgDeg = (tr.flyHdgDeg + step + 360) % 360;
+                const turnRateDps = step / Math.max(0.005, dt);
+                const targetBank = THREE.MathUtils.clamp(turnRateDps * 0.018, -0.42, 0.42);
+                tr.bankRad = (tr.bankRad || 0) + (targetBank - (tr.bankRad || 0)) * Math.min(1, dt * 3.0);
+            }
+
+            // Transform true heading vector through the exact same ceiling rotation & mirror so nose never crabs!
+            const hRad = tr.flyHdgDeg * DEG_TO_RAD;
+            let hrx = Math.sin(hRad) * cosN - Math.cos(hRad) * sinN;
+            let hry = Math.sin(hRad) * sinN + Math.cos(hRad) * cosN;
+            if (mx) hrx = -hrx;
+            if (my) hry = -hry;
+            const yawRad = Math.atan2(hrx, hry);
+
+            // Realistic nose-up approach deck angle (+3° on final glideslope)
+            const vr = tr.data.vert_rate || 0;
+            let targetPitch = THREE.MathUtils.clamp((vr / 2500) * 0.10, -0.08, 0.10);
+            if (aglFt < 3200 && vr <= -80) {
+                targetPitch = aglFt < 140 ? 0.075 : 0.048;
+            }
+            tr.pitchRad = (tr.pitchRad || 0) + (targetPitch - (tr.pitchRad || 0)) * Math.min(1, dt * 2.8);
+
+            const bankSign = (mx !== my) ? 1 : -1;
+            fEntry.model.root.rotation.set(tr.pitchRad, yawRad, bankSign * (tr.bankRad || 0), 'YXZ');
+
+            const edgeFrac = Math.max(
+                Math.abs(worldX) / Math.max(1, y3 * Math.tan(halfVRad) * aspect),
+                Math.abs(worldZ) / Math.max(1, y3 * Math.tan(halfVRad))
+            );
+            const edgeAlpha = clamp01((1.22 - edgeFrac) / 0.34) * brightness;
+            fEntry.model.updateEffects(
+                dt,
+                this._elapsed,
+                sample.altFt || (obsElevFt + aglFt),
+                nightIntensity,
+                edgeAlpha,
+                aglFt,
+                true
+            );
+
+            labelTargets.push({
+                hex,
+                tr,
+                aglFt,
+                y3,
+                span: fEntry.model.span || 35.8,
+                pos3: fEntry.model.root.position.clone(),
+                alpha: edgeAlpha,
+            });
+        }
+
+        for (const [hex, fEntry] of this.flyoverCraftNodes.entries()) {
+            if (!activeHexes.has(hex)) {
+                fEntry.model.root.visible = false;
+            }
+        }
+
+        this.craftRenderer.render(this.craftScene, this.flyoverCamera);
+
+        // 4. Optional subtle ceiling typography tucked beside the wingtip (press L for OFF = pure aircraft-only!)
+        this.flyoverCamera.updateMatrixWorld();
+        const pickables = [];
+        const pxPerRad = (this.h * 0.5) / Math.max(0.1, Math.tan(halfVRad));
+
+        for (const item of labelTargets) {
+            const ndc = item.pos3.clone().project(this.flyoverCamera);
+            if (ndc.z > 1.0 || ndc.z < -1.0) continue;
+            const sx = (ndc.x * 0.5 + 0.5) * this.w;
+            const sy = (-ndc.y * 0.5 + 0.5) * this.h;
+            pickables.push({ hex: item.hex, x: sx, y: sy });
+
+            if (!cfg.labels || cfg.labels === 'off' || item.alpha < 0.08) continue;
+
+            const slant3 = item.pos3.length();
+            const wingRadiusPx = ((item.span * 0.52) / Math.max(18, slant3)) * pxPerRad;
+            const ac = item.tr.data;
+            const cs = ac.callsign || item.hex;
+            const typeName = formatAircraftType(ac.aircraft_type) || ac.aircraft_type || '';
+            const altStr = item.aglFt < 18000
+                ? `${Math.round(item.aglFt).toLocaleString()} ft`
+                : `FL${Math.round(item.aglFt / 100)}`;
+
+            const lx = sx + Math.min(wingRadiusPx * 0.72 + 16, this.w * 0.24);
+            const ly = sy + Math.min(wingRadiusPx * 0.42 + 12, this.h * 0.20);
+            if (lx < 16 || lx > this.w - 130 || ly < 20 || ly > this.h - 28) continue;
+
+            ctx.save();
+            ctx.globalAlpha = 0.78 * item.alpha;
+            ctx.shadowColor = 'rgba(0,0,0,0.95)';
+            ctx.shadowBlur = 6;
+            ctx.font = '500 13px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = '#e8eef8';
+            ctx.fillText(cs, lx, ly);
+
+            const subParts = [
+                typeName,
+                altStr,
+                ac.speed ? `${Math.round(ac.speed)} kt` : '',
+                (cfg.labels === 'detailed' && ac.origin_iata && ac.dest_iata) ? `${ac.origin_iata} → ${ac.dest_iata}` : '',
+            ].filter(Boolean);
+            ctx.font = '400 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillStyle = 'rgba(168, 182, 204, 0.86)';
+            ctx.fillText(subParts.join('  ·  '), lx, ly + 15);
+            ctx.restore();
+        }
+        this.lastPickables = pickables;
     }
 
     // ── 3D Perspective Runway Spotter Mode (First-Person Approach Threshold View) ─────────

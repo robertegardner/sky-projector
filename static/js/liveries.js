@@ -317,9 +317,10 @@ export function getLiveryMaterials(liveryKey) {
 
 function buildFuselageTexture(spec) {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
+    canvas.width = 1024;
+    canvas.height = 1024;
     const ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
 
     // Cylindrical UV wrap: Y = nose (0) to tail (512), X = circumference (belly centered at X = 256)
     ctx.fillStyle = spec.fuselage;
@@ -327,17 +328,17 @@ function buildFuselageTexture(spec) {
 
     // Belly painted band across the underside half
     ctx.fillStyle = spec.belly;
-    ctx.fillRect(128, 36, 256, 440);
+    ctx.fillRect(128, 30, 256, 452);
 
-    // Subtle cylindrical ambient-occlusion & curvature sheen across the belly
+    // Cylindrical ambient-occlusion & realistic curved metallic sheen across the belly
     const cylGrad = ctx.createLinearGradient(128, 0, 384, 0);
-    cylGrad.addColorStop(0.0, 'rgba(15, 23, 42, 0.22)');
-    cylGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0.04)');
-    cylGrad.addColorStop(0.50, 'rgba(255, 255, 255, 0.12)');
-    cylGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.04)');
-    cylGrad.addColorStop(1.0, 'rgba(15, 23, 42, 0.22)');
+    cylGrad.addColorStop(0.0, 'rgba(8, 13, 24, 0.34)');
+    cylGrad.addColorStop(0.20, 'rgba(255, 255, 255, 0.03)');
+    cylGrad.addColorStop(0.50, 'rgba(255, 255, 255, 0.14)');
+    cylGrad.addColorStop(0.80, 'rgba(255, 255, 255, 0.03)');
+    cylGrad.addColorStop(1.0, 'rgba(8, 13, 24, 0.34)');
     ctx.fillStyle = cylGrad;
-    ctx.fillRect(128, 36, 256, 440);
+    ctx.fillRect(128, 30, 256, 452);
 
     // Subtle cheatline stripes along left & right fuselage flanks
     ctx.fillStyle = spec.stripe;
@@ -348,31 +349,57 @@ function buildFuselageTexture(spec) {
     ctx.fillRect(117, 52, 4, 405);
     ctx.fillRect(391, 52, 4, 405);
 
-    // Boeing/Airbus metallic gray center wing-box belly fairing panel & dark wheel-well bay doors
-    ctx.fillStyle = 'rgba(184, 194, 206, 0.38)';
+    // Boeing/Airbus composite gray center wing-box belly fairing & air-conditioning pack vents
+    ctx.fillStyle = 'rgba(176, 188, 202, 0.42)';
     ctx.beginPath();
-    ctx.roundRect(198, 190, 116, 118, 28);
+    ctx.roundRect(194, 184, 124, 128, 30);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-    // Dark main landing-gear wheel-well bay seams (authentic telephoto underside detail!)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+    // ECS pack intake louvers forward of main wheel wells
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.48)';
+    ctx.fillRect(236, 198, 14, 18);
+    ctx.fillRect(262, 198, 14, 18);
+
+    // Deep recessed Boeing 737 exposed circular main wheel-well cavities (iconic overhead signature!)
+    ctx.fillStyle = 'rgba(7, 11, 19, 0.86)';
     ctx.beginPath();
-    ctx.roundRect(216, 232, 34, 40, 6);
-    ctx.roundRect(262, 232, 34, 40, 6);
+    ctx.arc(236, 252, 17, 0, Math.PI * 2);
+    ctx.arc(276, 252, 17, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
 
-    // Nose landing-gear door seam
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(244, 58, 24, 30);
+    // Nose radome dielectric cap & nose-gear bay cavity
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(128, 0, 256, 26);
+    ctx.fillStyle = 'rgba(7, 11, 19, 0.78)';
+    ctx.fillRect(247, 56, 18, 28);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(244, 54, 24, 32);
 
-    // Subtle aluminum fuselage skin ring seams
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.11)';
-    ctx.lineWidth = 1;
-    for (let y = 48; y < 480; y += 28) {
+    // Aft tailstrike skid / APU exhaust vent near tailcone
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.fillRect(253, 424, 6, 18);
+
+    // Fine aluminum fuselage skin barrel seams & longitudinal stringer lines
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
+    ctx.lineWidth = 0.8;
+    for (let y = 36; y < 486; y += 22) {
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(512, y);
+        ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.07)';
+    for (const x of [168, 208, 256, 304, 344]) {
+        ctx.beginPath();
+        ctx.moveTo(x, 36);
+        ctx.lineTo(x, 476);
         ctx.stroke();
     }
 

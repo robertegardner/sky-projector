@@ -221,11 +221,19 @@ function buildLandingGear(length, radius, span, wingZ, isWide = false) {
     const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 14);
     wheelGeo.rotateZ(Math.PI / 2);
 
-    // Nose gear strut + twin nose wheels
+    // Nose gear strut + open bay doors + twin nose wheels
     const noseZ = -length * 0.37;
     const noseStrut = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.07, radius * 0.06, strutLen, 8), strutMat);
     noseStrut.position.set(0, -radius * 0.85 - strutLen * 0.42, noseZ);
     gear.add(noseStrut);
+
+    const doorGeo = new THREE.BoxGeometry(radius * 0.05, strutLen * 0.46, radius * 0.72);
+    for (const s of [-1, 1]) {
+        const nd = new THREE.Mesh(doorGeo, strutMat);
+        nd.position.set(s * radius * 0.24, -radius * 0.92 - strutLen * 0.14, noseZ);
+        nd.rotation.z = s * 0.16;
+        gear.add(nd);
+    }
 
     const noseY = -radius * 0.85 - strutLen * 0.86;
     for (const s of [-1, 1]) {
@@ -235,17 +243,22 @@ function buildLandingGear(length, radius, span, wingZ, isWide = false) {
         gear.add(nw);
     }
 
-    // Left & right main gear struts + twin/quad bogie wheels
+    // Left & right main gear struts + outer strut doors + twin/quad bogie wheels
     const mainX = Math.max(radius * 1.45, span * 0.115);
     const mainZ = wingZ + radius * 0.65;
     const mainStrutLen = strutLen * 1.06;
     const mainY = -radius * 0.72 - mainStrutLen * 0.88;
     const axleZOffsets = isWide ? [-wheelR * 1.15, wheelR * 1.15] : [0];
+    const mainDoorGeo = new THREE.BoxGeometry(radius * 0.06, mainStrutLen * 0.62, radius * 0.78);
 
     for (const side of [-1, 1]) {
         const ms = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.09, radius * 0.08, mainStrutLen, 8), strutMat);
         ms.position.set(side * mainX, -radius * 0.72 - mainStrutLen * 0.44, mainZ);
         gear.add(ms);
+
+        const md = new THREE.Mesh(mainDoorGeo, strutMat);
+        md.position.set(side * (mainX + radius * 0.16), -radius * 0.70 - mainStrutLen * 0.30, mainZ);
+        gear.add(md);
 
         for (const dz of axleZOffsets) {
             for (const wSide of [-1, 1]) {
@@ -253,6 +266,21 @@ function buildLandingGear(length, radius, span, wingZ, isWide = false) {
                 mw.position.set(side * mainX + wSide * wheelW * 0.88, mainY, mainZ + dz);
                 gear.add(mw);
             }
+        }
+    }
+
+    // Deployed slotted approach flaps (visible on short final < 2,600 ft AGL)
+    if (span > 22) {
+        const flapMat = new THREE.MeshStandardMaterial({ color: 0xc8d2de, metalness: 0.48, roughness: 0.32 });
+        const flapLen = span * 0.28;
+        const flapChord = Math.max(0.85, radius * 0.68);
+        const flapGeo = new THREE.BoxGeometry(flapLen, radius * 0.07, flapChord);
+        for (const side of [-1, 1]) {
+            const fl = new THREE.Mesh(flapGeo, flapMat);
+            fl.position.set(side * (radius * 1.35 + flapLen * 0.52), -radius * 0.52, wingZ + radius * 1.75);
+            fl.rotation.y = -side * 0.24;
+            fl.rotation.x = 0.46; // 26° deployed landing flap deflection
+            gear.add(fl);
         }
     }
 
@@ -342,6 +370,11 @@ function buildTurbofan(radius, length, engineMat, darkMetalMat) {
     const intake = new THREE.Mesh(intakeGeo, darkMetalMat);
     intake.position.z = -length * 0.45;
     g.add(intake);
+
+    const spinnerCone = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.20, radius * 0.48, 12), lipMat);
+    spinnerCone.rotation.x = -Math.PI / 2;
+    spinnerCone.position.z = -length * 0.47;
+    g.add(spinnerCone);
 
     // Underwing aerodynamic pylon strut connecting nacelle back to wing
     const pylonGeo = new THREE.BoxGeometry(radius * 0.30, radius * 0.85, length * 0.78);
@@ -628,6 +661,17 @@ export function createAircraftModel(ac, lockedFamily = null) {
     bellyBeacon.position.set(0, -radius * 1.06, wingZ * 0.35);
     root.add(bellyBeacon);
 
+    // Physical PBR point lights (enabled in 3D perspective Flyover/Spotter modes so beacon & landing lights physically glint off the belly & nacelles!)
+    const beaconPointLight = new THREE.PointLight(0xff1e28, 0, span * 1.4, 1.6);
+    beaconPointLight.position.set(0, -radius * 1.45, wingZ * 0.35);
+    beaconPointLight.visible = false;
+    root.add(beaconPointLight);
+
+    const landingPointLight = new THREE.PointLight(0xfff1d2, 0, length * 1.35, 1.5);
+    landingPointLight.position.set(0, -radius * 1.55, -length * 0.22);
+    landingPointLight.visible = false;
+    root.add(landingPointLight);
+
     const portStrobe = makeLightSprite(0xffffff, lightScale * 2.35);
     portStrobe.position.set(-span * 0.504, 0.2, wingtipZ + 0.3);
     root.add(portStrobe);
@@ -729,6 +773,10 @@ export function createAircraftModel(ac, lockedFamily = null) {
             const beaconCycle = t % 1.05;
             const beaconOn = beaconCycle < 0.15 ? Math.sin((beaconCycle / 0.15) * Math.PI) : 0.0;
             bellyBeacon.material.opacity = beaconOn * 1.05 * vis;
+            beaconPointLight.visible = isSpotter && beaconOn > 0.02;
+            if (beaconPointLight.visible) {
+                beaconPointLight.intensity = beaconOn * (3.5 + 8.5 * nightIntensity) * alpha;
+            }
 
             const strobeCycle = (t + 0.45) % 1.45;
             let strobeOn = 0.0;
@@ -746,6 +794,10 @@ export function createAircraftModel(ac, lockedFamily = null) {
             const spotBoost = isSpotter ? 1.35 : 0.90;
             for (const ll of landingLights) {
                 ll.material.opacity = Math.min(1.0, landingAlpha * spotBoost * vis);
+            }
+            landingPointLight.visible = isSpotter && landingAlpha > 0.05;
+            if (landingPointLight.visible) {
+                landingPointLight.intensity = landingAlpha * (2.8 + 5.5 * nightIntensity) * alpha;
             }
             const coneOp = isSpotter && effectiveLowFt < 4500
                 ? landingAlpha * (0.045 + 0.11 * nightIntensity) * alpha

@@ -333,6 +333,10 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/spotter-preset":
             raw_code = str(body.get("airport") or "auto").strip().upper()
             target = str(body.get("target") or "both").strip().lower()
+            proj_mode = str(body.get("mode") or "flyover").strip().lower()
+            if proj_mode not in ("flyover", "spotter"):
+                proj_mode = "flyover"
+            offset_mi = 0.38 if proj_mode == "flyover" else 0.55
             cache_dir = self.server.config_store.path.parent
             cfg_now = self.server.config_store.get()
 
@@ -353,7 +357,7 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
                     _, best_rows = self.server.telemetry.remote_sky.fetch_aircraft(ap["lat"], ap["lon"], 14.0)
                 except Exception:
                     best_rows = []
-                best_site = compute_runway_spotter_site(ap, best_rows, offset_miles=0.55)
+                best_site = compute_runway_spotter_site(ap, best_rows, offset_miles=offset_mi)
             else:
                 # Auto-pick: if user already teleported to an airport address, check it first; otherwise scan major jet hubs
                 vp_now = cfg_now["viewpoint"]
@@ -381,7 +385,7 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
                         _, rows = self.server.telemetry.remote_sky.fetch_aircraft(cand_ap["lat"], cand_ap["lon"], 14.0)
                     except Exception:
                         rows = []
-                    site = compute_runway_spotter_site(cand_ap, rows, offset_miles=0.55)
+                    site = compute_runway_spotter_site(cand_ap, rows, offset_miles=offset_mi)
                     if best_site is None or site["inbound_count"] > best_site["inbound_count"]:
                         ap = cand_ap
                         best_rows = rows
@@ -390,7 +394,7 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
                         break
 
             assert ap is not None and best_site is not None
-            rwy_label = f"{ap['name']} Runway {best_site['runway_ident']} Final"
+            rwy_label = f"{ap['name']} Runway {best_site['runway_ident']} Threshold"
 
             patch_cfg: dict[str, Any] = {
                 "viewpoint": {
@@ -403,18 +407,39 @@ class SkyRequestHandler(BaseHTTPRequestHandler):
                 },
             }
             if target in ("both", "3d"):
-                patch_cfg["projector"] = {
-                    "visual_style": "photoreal",
-                    "projection_mode": "spotter",
-                    "sky_mode": "full_sky",
-                    "labels": "detailed",
-                    "max_range_miles": 6.5,
-                    "min_elevation_deg": 0.0,
-                    "trail_seconds": 35,
-                    "spotter_bearing_deg": best_site["approach_from_deg"],
-                    "spotter_auto_track": True,
-                    "spotter_zoom": True,
-                }
+                if proj_mode == "flyover":
+                    # Fixed-zenith ceiling projector flyover: pure #000000 black, life-size 3D underbelly (~45% of ceiling),
+                    # aligned across the wide 16:9 ceiling axis with soft radial edge feathering!
+                    patch_cfg["projector"] = {
+                        "visual_style": "photoreal",
+                        "projection_mode": "flyover",
+                        "sky_mode": "true_black",
+                        "labels": "subtle",
+                        "north_offset_deg": round((best_site["landing_course_deg"] - 62.0) % 360.0, 1),
+                        "fov_deg": 68.0,
+                        "max_range_miles": 2.2,
+                        "min_elevation_deg": 0.0,
+                        "scale_boost": 1.0,
+                        "trail_seconds": 0,
+                        "edge_feather": 0.16,
+                        "show_stars_in_black_mode": True,
+                        "show_spotlight": False,
+                        "calibration_grid": False,
+                        "spotter_bearing_deg": best_site["approach_from_deg"],
+                    }
+                else:
+                    patch_cfg["projector"] = {
+                        "visual_style": "photoreal",
+                        "projection_mode": "spotter",
+                        "sky_mode": "full_sky",
+                        "labels": "detailed",
+                        "max_range_miles": 6.5,
+                        "min_elevation_deg": 0.0,
+                        "trail_seconds": 35,
+                        "spotter_bearing_deg": best_site["approach_from_deg"],
+                        "spotter_auto_track": True,
+                        "spotter_zoom": True,
+                    }
             if target in ("both", "skylight"):
                 patch_cfg["skylight"] = {
                     "radiusMiles": 2.5,

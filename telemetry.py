@@ -878,19 +878,19 @@ class TelemetryEngine:
         cos_lat = max(0.15, math.cos(math.radians(obs_lat)))
 
         specs = [
-            ("DEM738", "SWA3115", "B738", "N8712L", "Southwest Airlines", "DEN", "Denver", 0.0, 142.0),
-            ("DEM739", "UAL1430", "B739", "N68821", "United Airlines", "ORD", "Chicago", 42.0, 146.0),
+            ("DEM738", "SWA3115", "B738", "N8712L", "Southwest Airlines", "DEN", "Denver", 0.0, 140.0),
+            ("DEM739", "UAL1430", "B739", "N68821", "United Airlines", "ORD", "Chicago", 24.0, 144.0),
         ]
-        cycle_sec = 84.0
-        threshold_downrange_m = 885.0  # 0.55 mi downstream from spotter
+        cycle_sec = 48.0
+        threshold_downrange_m = 615.0  # 0.38 mi downstream -> ~160-185 ft AGL overhead!
         glideslope_tan = math.tan(math.radians(3.0))
 
         out: list[dict[str, Any]] = []
         for hx, cs, ac_type, reg, airline, orig_iata, orig_city, phase_sec, gs_kt in specs:
             gs_mps = gs_kt * 0.514444
             t_in_cycle = (elapsed + phase_sec) % cycle_sec
-            # Start 4,900 m (~3.05 mi) uprange along approach_from_deg, fly past spotter (0 m) to -1,230 m
-            uprange_m = 4900.0 - gs_mps * t_in_cycle
+            # Start 1,950 m (~1.21 mi) uprange along approach_from_deg -> enters ceiling edge within seconds!
+            uprange_m = 1950.0 - gs_mps * t_in_cycle
             east_m = ux_from * uprange_m
             north_m = uy_from * uprange_m
 

@@ -264,39 +264,39 @@
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
-      <button onclick="autoSetRunwaySpotter(false)" style="background:#38bdf8; color:#02131f; border-color:#7dd3fc; font-weight:700;">🛬 Auto-Set Runway Spotter</button>
-      <a class="btn" href="/spotter" target="_blank" style="border-color:#38bdf8; color:#bae6fd;">Open 3D Spotter</a>
+      <button onclick="autoSetRunwaySpotter('flyover')" style="background:#38bdf8; color:#02131f; border-color:#7dd3fc; font-weight:700;">🛬 Auto-Set Ceiling Landing Flyover</button>
       <a class="btn" href="/skylight" target="_blank" style="border-color:#9b7ecf; color:#e9d5ff;">Skylight Display</a>
       <a class="btn" href="/skylight/control" target="_blank" style="border-color:#9b7ecf; color:#e9d5ff;">Skylight Control</a>
       <a class="btn" href="/compare" target="_blank">Side-by-Side Compare</a>
       <button onclick="applySkylightPreset()" style="background:#10b981; color:#021c13; border-color:#34d399; font-weight:700;">Pure Skylight Preset</button>
-      <a class="btn primary" href="/" target="_blank">Open Main Display</a>
+      <a class="btn primary" href="/" target="_blank">Open Ceiling Display</a>
     </div>
   </header>
 
-  <!-- One-Click Runway Spotter Hero Banner -->
-  <section class="address-hero" style="border-color:#38bdf8; background:linear-gradient(135deg, #0d2238 0%, #0f172a 100%);">
+  <!-- One-Click Ceiling Landing Flyover Hero Banner -->
+  <section class="address-hero" style="border-color:#38bdf8; background:linear-gradient(135deg, #091c30 0%, #090e18 100%);">
     <h2>
-      <span>🛬 End-of-Runway 3D Spotter Mode (3° ILS Final Approach)</span>
-      <span id="spotter-pill" class="pill">THRESHOLD VIEW</span>
+      <span>🛬 Life-Size 3D Ceiling Landing Flyover (Pure #000000 Black Ceiling)</span>
+      <span id="spotter-pill" class="pill">CEILING PROJECTOR READY</span>
     </h2>
     <p style="font-size:13px; color:var(--muted); margin-bottom:10px;">
-      Stations you 0.55 miles off the active landing runway threshold looking up the 3° glideslope with auto-tracking optical zoom, 3D landing gear, approach headlights, and sequenced ALS strobe lights.
+      Fixed upward zenith camera on pure #000000 black (so your projector border vanishes on the ceiling). Stations 0.38 mi off the active landing threshold so incoming 737s with deployed gear, flaps, landing lights, and pulsing red belly beacon span ~45–50% of your ceiling overhead.
     </p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
       <select id="spotter-airport" style="width:auto; min-width:220px;">
         <option value="auto">Auto-Find Active Live Final</option>
         <option value="KLAX">LAX · Los Angeles (Rwy 24R / 25L)</option>
         <option value="KSFO">SFO · San Francisco (Rwy 28L / 28R)</option>
-        <option value="KORD">ORD · Chicago O'Hare</option>
         <option value="KDCA">DCA · Gravelly Point (Rwy 19)</option>
         <option value="KSAN">SAN · San Diego Bankers Hill (Rwy 27)</option>
+        <option value="KORD">ORD · Chicago O'Hare</option>
         <option value="KJFK">JFK · New York</option>
         <option value="KATL">ATL · Atlanta</option>
         <option value="EGLL">LHR · London Heathrow</option>
       </select>
-      <button class="primary" onclick="autoSetRunwaySpotter(false)" style="font-weight:700;">🛬 Auto-Set All Runway Spotter Settings</button>
+      <button class="primary" onclick="autoSetRunwaySpotter('flyover')" style="font-weight:700;">🛬 Auto-Set Ceiling Landing Flyover</button>
       <button onclick="triggerDemo737Landing()" style="border-color:#fbbf24; color:#fde68a;">✈️ Spawn Demo 737 Landing Pass (120s)</button>
+      <button onclick="autoSetRunwaySpotter('spotter')" style="border-color:#475569; color:#cbd5e1;">Laptop Horizon Spotter</button>
       <button id="btn-cal-flight" class="warn" onclick="toggleCalibrationFlight()">High-Alt Optics Pass</button>
     </div>
     <div id="spotter-status" class="status-box"></div>
@@ -348,9 +348,10 @@
       <div class="field">
         <label>Projection Geometry</label>
         <div class="seg">
-          <button id="proj-map" onclick="setProj({projection_mode:'map'})">Flat Sky Plan (Skylight Default)</button>
+          <button id="proj-map" onclick="setProj({projection_mode:'map'})">Flat Sky Plan</button>
           <button id="proj-sky" onclick="setProj({projection_mode:'sky'})">Look-Up Sky Dome</button>
-          <button id="proj-spotter" onclick="setProj({projection_mode:'spotter', visual_style:'photoreal', sky_mode:'full_sky', min_elevation_deg:0})">3D Runway Spotter (Threshold)</button>
+          <button id="proj-flyover" onclick="setProj({projection_mode:'flyover', visual_style:'photoreal', sky_mode:'true_black', min_elevation_deg:0, trail_seconds:0, show_spotlight:false})">Life-Size 3D Ceiling Flyover</button>
+          <button id="proj-spotter" onclick="setProj({projection_mode:'spotter', visual_style:'photoreal', sky_mode:'full_sky', min_elevation_deg:0})">Laptop Horizon Spotter</button>
         </div>
       </div>
 
@@ -545,7 +546,7 @@
       const o = cfg.observer;
 
       highlightGroup(['style-skylight', 'style-photoreal'], 'style-' + (p.visual_style || 'skylight'));
-      highlightGroup(['proj-map', 'proj-sky', 'proj-spotter'], 'proj-' + (p.projection_mode || 'map'));
+      highlightGroup(['proj-map', 'proj-sky', 'proj-flyover', 'proj-spotter'], 'proj-' + (p.projection_mode || 'map'));
       highlightGroup(['mode-full_sky', 'mode-true_black'], 'mode-' + p.sky_mode);
       highlightGroup(['lbl-off', 'lbl-subtle', 'lbl-detailed'], 'lbl-' + p.labels);
       highlightGroup(['time-live', 'time-day', 'time-sunset', 'time-twilight', 'time-night'], 'time-' + p.time_override);
@@ -728,15 +729,15 @@
       });
     }
 
-    async function autoSetRunwaySpotter(forceDemo) {
+    async function autoSetRunwaySpotter(mode = 'flyover') {
       const statusEl = document.getElementById('spotter-status');
       const apSel = document.getElementById('spotter-airport')?.value || 'auto';
-      if (statusEl) statusEl.textContent = 'Scanning active landing runways and aligning 3° glideslope camera...';
+      if (statusEl) statusEl.textContent = 'Scanning active landing runways and aligning pure-black 3D ceiling flyover...';
       try {
         const res = await fetch('/api/spotter-preset', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ airport: apSel, target: 'both', demo_pass: Boolean(forceDemo), demo_if_empty: true }),
+          body: JSON.stringify({ airport: apSel, target: 'both', mode, demo_if_empty: true }),
         });
         const data = await res.json();
         if (!data.ok) {
@@ -748,12 +749,13 @@
         const sp = data.spotter || {};
         const trafficNote = sp.inbound_count > 0
           ? `${sp.inbound_count} live ADS-B arrival(s) on final!`
-          : 'Spawned demo Boeing 737-800 (SWA3115) on 3° final approach.';
+          : 'Spawned demo Boeing 737-800 (SWA3115) & 737-900 (UAL1430) on 3° short final.';
+        const modeDesc = mode === 'flyover' ? 'Pure-Black Life-Size 3D Ceiling Flyover' : 'Laptop Horizon Spotter';
         if (statusEl) {
-          statusEl.textContent = `Locked onto ${sp.airport_code} Runway ${sp.runway_ident} Final (looking ${sp.approach_from_deg}°) · ${trafficNote}`;
+          statusEl.textContent = `${modeDesc} · ${sp.airport_code} Runway ${sp.runway_ident} Threshold · ${trafficNote}`;
         }
       } catch (e) {
-        if (statusEl) statusEl.textContent = 'Failed to configure Runway Spotter.';
+        if (statusEl) statusEl.textContent = 'Failed to configure ceiling flyover.';
       }
     }
 

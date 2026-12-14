@@ -213,7 +213,7 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
     proj = merged["projector"]
     if proj.get("visual_style") not in ("skylight", "photoreal"):
         proj["visual_style"] = "skylight"
-    if proj.get("projection_mode") not in ("sky", "map", "spotter"):
+    if proj.get("projection_mode") not in ("sky", "map", "flyover", "spotter"):
         proj["projection_mode"] = "map"
     if proj.get("sky_mode") not in ("full_sky", "true_black"):
         proj["sky_mode"] = "true_black"
@@ -230,7 +230,7 @@ def _sanitize_config(cfg: dict[str, Any]) -> dict[str, Any]:
         proj["north_offset_deg"] = 0.0
     proj["fov_deg"] = _clamp(proj.get("fov_deg"), 40.0, 145.0, 96.0)
     proj["min_elevation_deg"] = _clamp(proj.get("min_elevation_deg"), 0.0, 80.0, 8.0)
-    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 1.5, 150.0, 25.0)
+    proj["max_range_miles"] = _clamp(proj.get("max_range_miles"), 0.8, 150.0, 25.0)
     proj["scale_boost"] = _clamp(proj.get("scale_boost"), 0.4, 16.0, 1.0)
     proj["trail_seconds"] = int(_clamp(proj.get("trail_seconds"), 0, 180, 45))
     proj["show_constellations"] = bool(proj.get("show_constellations", True))
